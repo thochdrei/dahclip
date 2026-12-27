@@ -2,8 +2,8 @@
 
 Two small tools for OBS on Windows:
 
-- **`clip_lengths.lua`**: OBS script with up to 5 clip hotkeys of different lengths (e.g. 30 s, 1 min, 5 min), a clip sound, and a fixed recording resolution with a stretched display capture (e.g. 1440x1080 stretched to 1920x1080).
-- **`clip_dashboard.pyw`**: desktop window to view, trim, rename, copy and delete your clips, including an under-10-MB export for Discord.
+- **`clip_lengths.lua`**: OBS script with up to 5 clip hotkeys of different lengths (e.g. 30 s, 1 min, 5 min), a clip sound, automatic game detection, and a fixed recording resolution with a stretched display capture (e.g. 1440x1080 stretched to 1920x1080).
+- **`clip_dashboard.pyw`**: desktop window to view, trim, rename, copy and delete your clips, filter them by game, mark favorites, and export them under the Discord size limit (10, 20, 25 or 50 MB).
 
 ## Requirements
 
@@ -23,7 +23,14 @@ The replay buffer is raised automatically to the longest clip length. This uses 
 
 By default the script sets the OBS canvas and output to 1920x1080 and stretches display captures positioned at the top left to the full frame. You can change or turn off both in the script settings.
 
+### Game detection
+
+When you press a clip hotkey, the script looks at the window in front and stores the game in the clip file. It knows games in Steam, Epic Games and Xbox library folders plus a few others such as Fortnite, Minecraft, Roblox and VALORANT. Everything else counts as "Just Chatting". You can change the category in the dashboard. Recordings saved with the normal OBS "Save Replay" hotkey are not tagged.
+
 ## Dashboard
+
+Favorites and manual categories are stored in `.clips.json` inside the clip folder.
+
 
 Download `ClipDashboard.exe` from the [latest release](https://github.com/thochdrei/obs-clip-tools/releases/latest) and start it. To use a different clip folder, drag the folder onto the `.exe`. The file is not code-signed, so Windows may show a SmartScreen warning on first start.
 

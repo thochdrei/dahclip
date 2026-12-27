@@ -11,10 +11,17 @@ int MultiByteToWideChar(uint32_t cp, uint32_t flags, const char *src, int len, w
 void *ShellExecuteW(void *hwnd, const wchar_t *verb, const wchar_t *file, const wchar_t *params, const wchar_t *dir, int show);
 int PlaySoundW(const wchar_t *file, void *module, uint32_t flags);
 bool os_file_exists(const char *path);
+int WideCharToMultiByte(uint32_t cp, uint32_t flags, const wchar_t *src, int len, char *dst, int dstlen, void *def, void *used);
+void *GetForegroundWindow(void);
+uint32_t GetWindowThreadProcessId(void *hwnd, uint32_t *pid);
+int GetWindowTextW(void *hwnd, wchar_t *text, int max);
+void *OpenProcess(uint32_t access, int inherit, uint32_t pid);
+int QueryFullProcessImageNameW(void *process, uint32_t flags, wchar_t *name, uint32_t *size);
+int CloseHandle(void *handle);
 void obs_queue_task(int type, void (*task)(void *), void *param, bool wait);
 void obs_frontend_reset_video(void);
 ]]
-local shell32 = ffi.load("shell32")
+local shell32, user32 = ffi.load("shell32"), ffi.load("user32")
 local winmm = ffi.load("winmm")
 local libobs, frontend = ffi.load("obs"), ffi.load("obs-frontend-api")
 
@@ -23,7 +30,7 @@ local DEFAULTS = { 30, 60, 300, 0, 0 }
 
 local lengths = {}      -- seconds per slot, 0 = off
 local hotkeys = {}
-local pending = {}      -- lengths waiting for the next saved replay
+local pending = {}      -- {sec, category} entries waiting for the next saved replay
 local fix_res, stretch, ffmpeg = true, true, "ffmpeg"
 local rec_w, rec_h = 1920, 1080
 local sound_on, sound = true, ""
@@ -46,17 +53,89 @@ local function label(sec)
   return sec .. "s"
 end
 
+---------------------------------------------------------------- Game detection
+
+local JUST_CHATTING = "Just Chatting"
+
+-- Games outside the known library folders, by exe name
+local GAMES_BY_EXE = {
+  ["fortniteclient-win64-shipping.exe"] = "Fortnite",
+  ["robloxplayerbeta.exe"] = "Roblox",
+  ["valorant-win64-shipping.exe"] = "VALORANT",
+  ["league of legends.exe"] = "League of Legends",
+  ["escapefromtarkov.exe"] = "Escape from Tarkov",
+  ["gta5.exe"] = "Grand Theft Auto V",
+  ["overwatch.exe"] = "Overwatch",
+  ["minecraft.windows.exe"] = "Minecraft",
+}
+-- Library folders contain one folder per game
+local LIBRARIES = { "\\steamapps\\common\\([^\\]+)\\", "\\Epic Games\\([^\\]+)\\", "\\XboxGames\\([^\\]+)\\" }
+-- Folder names that are not the game's name; false = not a game
+local FOLDER_NAMES = {
+  ["Counter-Strike Global Offensive"] = "Counter-Strike 2",
+  ["FallGuys"] = "Fall Guys",
+  ["BloonsTD6"] = "Bloons TD 6",
+  ["REPO"] = "R.E.P.O.",
+  ["Launcher"] = false, ["wallpaper_engine"] = false, ["Soundpad"] = false, ["SteamVR"] = false,
+}
+
+local function utf8(w)
+  local n = ffi.C.WideCharToMultiByte(65001, 0, w, -1, nil, 0, nil, nil)
+  if n <= 1 then return "" end
+  local buf = ffi.new("char[?]", n)
+  ffi.C.WideCharToMultiByte(65001, 0, w, -1, buf, n, nil, nil)
+  return ffi.string(buf)
+end
+
+local function category_for(path, title)
+  local exe = (path:match("([^\\]+)$") or ""):lower()
+  if GAMES_BY_EXE[exe] then return GAMES_BY_EXE[exe] end
+  if exe == "javaw.exe" and title:find("Minecraft", 1, true) then return "Minecraft" end
+  for _, pattern in ipairs(LIBRARIES) do
+    local folder = path:match(pattern)
+    if folder then
+      local name = FOLDER_NAMES[folder]
+      if name == nil then name = folder end
+      return name or JUST_CHATTING
+    end
+  end
+  return JUST_CHATTING
+end
+
+-- Category of the window in front, nil if it cannot be determined
+local function current_category()
+  local hwnd = user32.GetForegroundWindow()
+  if hwnd == nil then return end
+  local pid = ffi.new("uint32_t[1]")
+  user32.GetWindowThreadProcessId(hwnd, pid)
+  local process = ffi.C.OpenProcess(0x1000, 0, pid[0]) -- PROCESS_QUERY_LIMITED_INFORMATION
+  if process == nil then return end
+  local buf, size = ffi.new("wchar_t[1024]"), ffi.new("uint32_t[1]", 1024)
+  local ok = ffi.C.QueryFullProcessImageNameW(process, 0, buf, size)
+  ffi.C.CloseHandle(process)
+  if ok == 0 then return end
+  local title = ffi.new("wchar_t[256]")
+  user32.GetWindowTextW(hwnd, title, 256)
+  return category_for(utf8(buf), utf8(title))
+end
+
+---------------------------------------------------------------- Saving clips
+
 -- The original is only deleted if every cut succeeded.
-local function cut_command(path, secs)
+local function cut_command(path, clips)
   path = path:gsub("/", "\\")
   local base, ext = path:match("^(.*)(%.[^.\\]+)$")
   local cmds, seen = {}, {}
-  for _, s in ipairs(secs) do
+  for _, c in ipairs(clips) do
+    local s = c.sec
     if not seen[s] then
       seen[s] = true
       cmds[#cmds + 1] = string.format(
-        '"%s" -y -nostdin -v error -sseof -%d -i "%s" -map 0:v -map 0:a? -c copy "%s [%s]%s"',
-        ffmpeg, s, path, base, label(s), ext)
+        '"%s" -y -nostdin -v error -sseof -%d -i "%s" -map 0:v -map 0:a? -c copy %s"%s [%s]%s"',
+        ffmpeg, s, path,
+        -- Stored in the file itself, so it survives renaming. Quotes and % would break the command line.
+        c.category and ('-metadata genre="' .. c.category:gsub('["%%%c]', "") .. '" ') or "",
+        base, label(s), ext)
     end
   end
   cmds[#cmds + 1] = string.format('del "%s"', path)
@@ -80,18 +159,18 @@ local function clip(slot)
     obs.script_log(obs.LOG_WARNING, "Replay buffer is not running, no clip saved.")
     return
   end
-  pending[#pending + 1] = sec
+  pending[#pending + 1] = { sec = sec, category = current_category() }
   obs.obs_frontend_replay_buffer_save()
 end
 
 local function on_event(event)
   if event == obs.OBS_FRONTEND_EVENT_REPLAY_BUFFER_SAVED and #pending > 0 then
-    local secs = pending
+    local clips = pending
     pending = {}
     local path = obs.obs_frontend_get_last_replay()
     if path and path ~= "" then
       play_sound() -- only here: the sound means the replay is on disk
-      shell32.ShellExecuteW(nil, wide("open"), wide("cmd.exe"), wide(cut_command(path, secs)), nil, 0)
+      shell32.ShellExecuteW(nil, wide("open"), wide("cmd.exe"), wide(cut_command(path, clips)), nil, 0)
     end
   elseif event == obs.OBS_FRONTEND_EVENT_REPLAY_BUFFER_STOPPED then
     pending = {}

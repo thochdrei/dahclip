@@ -1,4 +1,4 @@
-"""Clip dashboard: view, trim, copy, rename and delete clips.
+"""Clip dashboard: view, trim, sort, copy, rename and delete clips.
 
 Start: pythonw clip_dashboard.pyw [clip folder]
 Local server (127.0.0.1 only) + Edge in an app window. Needs only Python and ffmpeg.
@@ -26,11 +26,13 @@ CACHE = Path(tempfile.gettempdir()) / "clip-dashboard"
 EXTS = {".mp4": "video/mp4", ".mov": "video/mp4", ".mkv": "video/x-matroska"}
 CHUNK = 4 * 1024 * 1024  # small chunks, so files are never open (= locked) for long
 NO_WINDOW = subprocess.CREATE_NO_WINDOW
-DISCORD_BYTES = 10_000_000
+DISCORD_LIMITS = (10, 20, 25, 50)  # MB
+META = CLIPS / ".clips.json"  # favorites and manual categories: {file name: {"favorite": bool, "category": str}}
 
 thumb_slots = threading.Semaphore(3)
 probe_pool = ThreadPoolExecutor(3)
-durations = {}  # (name, mtime, size) -> seconds, None = still being probed
+meta_lock = threading.Lock()
+probed = {}  # (name, mtime, size) -> (seconds, category tag), None = still being probed
 
 
 class UserError(Exception):
@@ -60,24 +62,46 @@ def free_path(stem, ext):
 
 
 def probe(path):
-    out = run(["ffprobe", "-v", "error", "-show_entries", "format=duration", "-of", "csv=p=0", str(path)]).stdout
+    out = run(["ffprobe", "-v", "error", "-show_entries", "format=duration:format_tags=genre", "-of", "json", str(path)]).stdout
     try:
-        return float(out)
-    except ValueError:
-        return 0.0  # not fully written yet, or broken
+        info = json.loads(out)["format"]
+        tags = {k.lower(): v for k, v in info.get("tags", {}).items()}
+        return float(info["duration"]), tags.get("genre", "")
+    except (ValueError, KeyError):
+        return 0.0, ""  # not fully written yet, or broken
+
+
+# ponytail: keyed by file name, so renaming a clip in Explorer loses its favorite; use file IDs if that matters
+def read_meta():
+    try:
+        return json.loads(META.read_text("utf-8"))
+    except FileNotFoundError:
+        return {}
+
+
+def change_meta(change):
+    with meta_lock:
+        meta = read_meta()
+        change(meta)
+        tmp = META.with_suffix(".tmp")
+        tmp.write_text(json.dumps(meta, ensure_ascii=False, indent=1), "utf-8")
+        os.replace(tmp, META)
 
 
 def list_clips():
-    clips = []
+    clips, meta = [], read_meta()
     for entry in os.scandir(CLIPS):
         if not entry.is_file() or Path(entry.name).suffix.lower() not in EXTS:
             continue
         st = entry.stat()
         key = (entry.name, st.st_mtime_ns, st.st_size)
-        if key not in durations:
-            durations[key] = None
-            probe_pool.submit(lambda k=key, p=entry.path: durations.__setitem__(k, probe(p)))
-        clips.append({"name": entry.name, "mtime": st.st_mtime, "size": st.st_size, "duration": durations[key]})
+        if key not in probed:
+            probed[key] = None
+            probe_pool.submit(lambda k=key, p=entry.path: probed.__setitem__(k, probe(p)))
+        duration, tag = probed[key] or (None, "")
+        own = meta.get(entry.name, {})
+        clips.append({"name": entry.name, "mtime": st.st_mtime, "size": st.st_size, "duration": duration,
+                      "category": own.get("category", tag), "favorite": own.get("favorite", False)})
     return sorted(clips, key=lambda c: -c["mtime"])
 
 
@@ -98,13 +122,17 @@ def thumbnail(path):
     return out.read_bytes()
 
 
-def cut(name, start, end, discord):
+def cut(name, start, end, limit=0):
+    """limit: maximum size in MB for Discord, 0 = full quality"""
     src = clip_path(name)
+    if limit and limit not in DISCORD_LIMITS:
+        raise UserError("Invalid size limit")
+    max_bytes = limit * 1_000_000
     start, end = float(start), float(end)
     length = end - start
     if not (start >= 0 and 0.1 <= length < 24 * 3600):
         raise UserError("Selection is too short")
-    out = free_path(f"{src.stem} ({'Discord' if discord else 'Cut'})", ".mp4")
+    out = free_path(f"{src.stem} ({'Discord' if limit else 'Cut'})", ".mp4")
     tmp = out.with_suffix(".tmp")
 
     def encode(rate):
@@ -127,24 +155,43 @@ def cut(name, start, end, discord):
             raise UserError("ffmpeg: " + (result.stderr.strip().splitlines() or ["unknown error"])[-1])
 
     try:
-        if discord:
-            rate = int(DISCORD_BYTES * 8 * 0.93 / length - 128_000)
+        if limit:
+            rate = int(max_bytes * 8 * 0.93 / length - 128_000)
             if rate < 300_000:
-                raise UserError("Too long for 10 MB, please trim it further (max. about 2:50 min)")
+                longest = int(max_bytes * 8 * 0.93 / 428_000)
+                raise UserError(f"Too long for {limit} MB, please trim it to {longest // 60}:{longest % 60:02} min or less")
             rate = min(rate, 20_000_000)
             for _ in range(3):
                 encode(rate)
-                if tmp.stat().st_size <= DISCORD_BYTES:
+                if tmp.stat().st_size <= max_bytes:
                     break
                 rate = int(rate * 0.85)
             else:
-                raise UserError("Clip does not fit into 10 MB")
+                raise UserError(f"Clip does not fit into {limit} MB")
         else:
             encode(None)
         os.replace(tmp, out)
     finally:
         tmp.unlink(missing_ok=True)
+    category = read_meta().get(name, {}).get("category")
+    if category is not None:  # a tag inside the file is copied by ffmpeg
+        change_meta(lambda m: m.__setitem__(out.name, {"category": category}))
     return {"name": out.name}
+
+
+def mark(name, favorite=None, category=None):
+    clip_path(name)
+    if favorite is not None and not isinstance(favorite, bool) or category is not None and not isinstance(category, str):
+        raise UserError("Invalid value")
+
+    def change(meta):
+        entry = meta.setdefault(name, {})
+        if favorite is not None:
+            entry["favorite"] = favorite
+        if category is not None:
+            entry["category"] = " ".join(category.split())[:60]
+    change_meta(change)
+    return {}
 
 
 def rename(name, new):
@@ -156,6 +203,7 @@ def rename(name, new):
     if dst.exists() and not dst.samefile(src):
         raise UserError("Name already exists")
     retry(lambda: src.rename(dst))
+    change_meta(lambda m: name in m and m.__setitem__(dst.name, m.pop(name)))
     return {"name": dst.name}
 
 
@@ -188,6 +236,7 @@ def trash(name):
                "[Microsoft.VisualBasic.FileIO.FileSystem]::DeleteFile($env:CLIP,'OnlyErrorDialogs','SendToRecycleBin')", path)
     if path.exists():
         raise UserError("File is in use")
+    change_meta(lambda m: m.pop(name, None))
     return {}
 
 
@@ -196,7 +245,7 @@ def show(name):
     return {}
 
 
-ACTIONS = {"cut": cut, "rename": rename, "copy": copy, "trash": trash, "show": show}
+ACTIONS = {"cut": cut, "mark": mark, "rename": rename, "copy": copy, "trash": trash, "show": show}
 
 
 class Handler(BaseHTTPRequestHandler):

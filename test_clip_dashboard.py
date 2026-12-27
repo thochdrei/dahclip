@@ -22,7 +22,7 @@ def duration(p):
 with tempfile.TemporaryDirectory() as d:
     d = Path(d); name = "Replay ä & 100% [30s].mp4"
     subprocess.run(["ffmpeg", "-v", "error", "-f", "lavfi", "-i", "testsrc2=s=1920x1080:r=60:d=30", "-f", "lavfi", "-i", "sine=440:d=30",
-                    "-c:v", "libx264", "-preset", "ultrafast", "-b:v", "35M", "-g", "250", "-c:a", "aac", str(d / name)], check=True)
+                    "-metadata", "genre=Rust", "-c:v", "libx264", "-preset", "ultrafast", "-b:v", "35M", "-g", "250", "-c:a", "aac", str(d / name)], check=True)
     subprocess.run(["ffmpeg", "-v", "error", "-f", "lavfi", "-i", "testsrc=s=640x360:r=30:d=0.6", str(d / "short.mp4")], check=True)
     (d / "secret.txt").write_text("x")
     app = sys.argv[1:2] or [sys.executable, str(Path(__file__).with_name("clip_dashboard.pyw"))]
@@ -53,20 +53,35 @@ with tempfile.TemporaryDirectory() as d:
         for bad in ("../x.mp4", "secret.txt", "C:\\x.mp4", "a.mp4:b.mp4", None):
             assert req("/api/trash", {"name": bad})[0] == 400, bad
         # Trimming: exact, not just on keyframes
-        t = time.time(); s, body, _ = req("/api/cut", {"name": name, "start": 3.3, "end": 10.8, "discord": False})
+        t = time.time(); s, body, _ = req("/api/cut", {"name": name, "start": 3.3, "end": 10.8})
         assert s == 200, body
         out = d / json.loads(body)["name"]; print("Cut", out.name, duration(out), f"{time.time()-t:.1f}s")
         assert abs(duration(out) - 7.5) < 0.05
-        t = time.time(); s, body, _ = req("/api/cut", {"name": name, "start": 0, "end": 30, "discord": True})
+        t = time.time(); s, body, _ = req("/api/cut", {"name": name, "start": 0, "end": 30, "limit": 25})
         assert s == 200, body
         dc = d / json.loads(body)["name"]; print("Discord", dc.stat().st_size, duration(dc), f"{time.time()-t:.1f}s")
-        assert dc.stat().st_size <= 10_000_000 and abs(duration(dc) - 30) < 0.1
-        assert req("/api/cut", {"name": name, "start": 5, "end": 5, "discord": False})[0] == 400
+        assert 20_000_000 < dc.stat().st_size <= 25_000_000 and abs(duration(dc) - 30) < 0.1
+        assert req("/api/cut", {"name": name, "start": 5, "end": 5})[0] == 400
+        assert req("/api/cut", {"name": name, "start": 0, "end": 5, "limit": 7})[0] == 400
         assert (d / name).read_bytes() == raw, "original was modified"
+        # Categories and favorites: tag from the file, manual override, kept on cut and rename, gone after delete
+        def info(n):
+            time.sleep(0.8 if req("/api/clips") else 0)
+            return next(c for c in json.loads(req("/api/clips")[1])["clips"] if c["name"] == n)
+        assert (info(name)["category"], info(name)["favorite"]) == ("Rust", False)
+        assert info(out.name)["category"] == "Rust"
+        assert req("/api/mark", {"name": out.name, "favorite": True})[0] == 200
+        assert req("/api/mark", {"name": out.name, "category": "  Just   Chatting "})[0] == 200
+        assert req("/api/mark", {"name": out.name, "favorite": "yes"})[0] == 400
+        assert (info(out.name)["category"], info(out.name)["favorite"]) == ("Just Chatting", True)
+        again = json.loads(req("/api/cut", {"name": out.name, "start": 0, "end": 1})[1])["name"]
+        assert (info(again)["category"], info(again)["favorite"]) == ("Just Chatting", False)
         # Rename, delete
         assert json.loads(req("/api/rename", {"name": out.name, "new": 'Ace: "wow"?'})[1])["name"] == "Ace wow.mp4"
         assert req("/api/rename", {"name": "Ace wow.mp4", "new": "short"})[0] == 400
+        assert (info("Ace wow.mp4")["category"], info("Ace wow.mp4")["favorite"]) == ("Just Chatting", True)
         s, body, _ = req("/api/trash", {"name": "Ace wow.mp4"})
+        assert "Ace wow.mp4" not in json.loads((d / ".clips.json").read_text("utf-8"))
         assert s == 200 and not (d / "Ace wow.mp4").exists(), body
         assert not list(d.glob("*.tmp"))
         print("OK")

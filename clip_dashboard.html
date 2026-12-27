@@ -12,8 +12,9 @@
   <h1 class="topbar__title">Clips</h1><span id="count" class="topbar__count"></span>
   <input id="search" class="field field--search" type="search" placeholder="Search" aria-label="Search clips">
   <select id="sort" class="field" aria-label="Sort order">
-    <option value="new">Newest first</option><option value="old">Oldest first</option><option value="big">Largest first</option>
+    <option value="new">Newest first</option><option value="old">Oldest first</option><option value="big">Largest first</option><option value="category">By category</option>
   </select>
+  <nav id="filters" class="chips" aria-label="Filter clips"></nav>
 </header>
 <main id="grid" class="grid"></main>
 <p id="empty" class="empty" hidden></p>
@@ -22,6 +23,9 @@
   <div class="row">
     <button id="close" class="btn btn--ghost">Back</button>
     <input id="title" class="field field--title" aria-label="Name (press Enter to rename)" title="Edit and press Enter to rename" spellcheck="false">
+    <button id="favorite" class="btn btn--favorite" aria-label="Favorite" title="Favorite (F)">★</button>
+    <input id="category" class="field" list="categories" placeholder="Add category" aria-label="Category" title="Pick or type a category, press Enter to save">
+    <datalist id="categories"></datalist>
     <button data-act="copy" class="btn btn--secondary">Copy</button>
     <button data-act="show" class="btn btn--secondary">Show in folder</button>
     <button data-act="trash" class="btn btn--destructive">Delete</button>
@@ -38,17 +42,20 @@
     <button id="setEnd" class="btn btn--secondary">Set end</button>
     <span class="times"><b id="now"></b> &nbsp; Selection <b id="range"></b></span>
     <label class="row">Volume <input id="vol" type="range" min="0" max="1" step="0.02" class="slider"></label>
-    <button id="discord" class="btn btn--secondary" title="Shrinks the selection to under 10 MB and copies it to the clipboard">For Discord (10 MB)</button>
+    <button id="discord" class="btn btn--secondary" title="Shrinks the selection to this size and copies it to the clipboard">For Discord</button>
+    <select id="limit" class="field" aria-label="Discord size limit" title="Free accounts: usually 20 MB, for some 25 MB">
+      <option value="10">10 MB</option><option value="20">20 MB</option><option value="25" selected>25 MB</option><option value="50">50 MB</option>
+    </select>
     <button id="save" class="btn btn--primary">Save selection</button>
   </div>
-  <div class="hint">Space: play &nbsp; I / O: set start / end &nbsp; Arrow keys: 1 s, with Shift 0.1 s &nbsp; Esc: back. Trimming never changes the original.</div>
+  <div class="hint">Space: play &nbsp; I / O: set start / end &nbsp; Arrow keys: 1 s, with Shift 0.1 s &nbsp; F: favorite &nbsp; Esc: back. Trimming never changes the original.</div>
 </dialog>
 <p id="toast" class="toast" role="status" popover="manual"></p>
 
 <script>
 const $ = id => document.getElementById(id);
 const video = $("player"), editor = $("editor");
-let clips = [], current = null, start = 0, end = 0, busy = false, lastKey = "";
+let clips = [], current = null, start = 0, end = 0, busy = false, lastKey = "", filter = "all";
 
 const url = (kind, c) => `/${kind}?name=${encodeURIComponent(c.name)}&v=${c.mtime}`;
 const stem = n => n.replace(/\.[^.]+$/, "");
@@ -92,15 +99,17 @@ function card(c) {
   if (!el) {
     el = document.createElement("article"); el.className = "card";
     el.innerHTML = `<button class="card__thumb"><img loading="lazy" alt=""><span class="card__time"></span></button>
-      <div class="card__name"></div><div class="card__meta"><span class="card__info"></span>
+      <div class="card__name"></div><div class="card__category"></div><div class="card__meta"><span class="card__info"></span>
+        <button class="btn btn--favorite card__favorite" aria-label="Favorite">★</button>
         <button class="btn btn--ghost btn--sm">Copy</button><button class="btn btn--destructive btn--sm">Delete</button></div>`;
-    const [thumb, copyBtn, delBtn] = el.querySelectorAll("button");
+    const [thumb, favBtn, copyBtn, delBtn] = el.querySelectorAll("button");
     el.querySelector("img").src = url("thumb", c);
     thumb.setAttribute("aria-label", "Open " + stem(c.name));
     el.querySelector(".card__name").textContent = el.querySelector(".card__name").title = stem(c.name);
     el.querySelector(".card__info").textContent =
       new Date(c.mtime * 1000).toLocaleString("en-GB", { dateStyle: "medium", timeStyle: "short" }) + ", " + megabytes(c.size);
-    thumb.onclick = () => { stopPreview(); openClip(c); };
+    thumb.onclick = () => { stopPreview(); openClip(el.clip); };
+    favBtn.onclick = () => mark(el.clip, { favorite: !el.clip.favorite });
     copyBtn.onclick = () => act("copy", c);
     delBtn.onclick = () => { stopPreview(); act("trash", c); };
     let timer, preview;
@@ -116,25 +125,51 @@ function card(c) {
     thumb.onmouseleave = stopPreview;
     cards.set(key, el);
   }
+  el.clip = c;
+  el.querySelector(".card__favorite").setAttribute("aria-pressed", c.favorite);
+  el.querySelector(".card__category").textContent = c.category || "Unsorted";
   el.querySelector(".card__time").textContent = c.duration ? clock(c.duration) : "…";
   return el;
 }
 
+const matches = (c, f) => f === "all" || (f === "favorites" ? c.favorite : f === "unsorted" ? !c.category : c.category === f.slice(1));
+function renderFilters() {
+  const names = [...new Set(clips.map(c => c.category).filter(Boolean))].sort((a, b) => a.localeCompare(b));
+  // "=" keeps a category named "all" apart from the built-in filters
+  const all = [["all", "All"], ["favorites", "★ Favorites"], ...names.map(n => ["=" + n, n]), ["unsorted", "Unsorted"]]
+    .map(([key, text]) => [key, text, clips.filter(c => matches(c, key)).length])
+    .filter(([key, , n]) => n || key === "all" || key === "favorites");
+  if (!all.some(([key]) => key === filter)) filter = "all";
+  const focused = document.activeElement?.dataset?.filter;
+  $("filters").replaceChildren(...all.map(([key, text, n]) => {
+    const b = document.createElement("button");
+    b.className = "chip"; b.dataset.filter = key; b.textContent = `${text} ${n}`;
+    b.setAttribute("aria-pressed", key === filter);
+    b.onclick = () => { filter = key; render(); };
+    return b;
+  }));
+  if (focused) [...$("filters").children].find(b => b.dataset.filter === focused)?.focus();
+  $("categories").replaceChildren(...[...new Set(["Just Chatting", ...names])].map(n => new Option(n, n)));
+}
+
 function render(folder) {
   const q = $("search").value.trim().toLowerCase(), sort = $("sort").value;
-  const list = clips.filter(c => c.name.toLowerCase().includes(q));
+  renderFilters();
+  const list = clips.filter(c => (c.name + " " + c.category).toLowerCase().includes(q) && matches(c, filter));
   if (sort === "old") list.reverse();
   if (sort === "big") list.sort((a, b) => b.size - a.size);
+  if (sort === "category") list.sort((a, b) => !a.category - !b.category || a.category.localeCompare(b.category));
   $("grid").replaceChildren(...list.map(card));
   $("count").textContent = `${list.length} ${list.length === 1 ? "Clip" : "Clips"}, ${(list.reduce((s, c) => s + c.size, 0) / 1e9).toFixed(1)} GB`;
   $("empty").hidden = list.length > 0;
-  $("empty").textContent = q ? "No clips match your search." : "No clips yet" + (folder ? " in " + folder : "") + ".";
+  $("empty").textContent = q || filter !== "all" ? "No clips match." : "No clips yet" + (folder ? " in " + folder : "") + ".";
 }
 
 /* ---------- Editor ---------- */
 function openClip(c) {
   current = c; start = 0; end = c.duration || 0;
-  $("title").value = stem(c.name);
+  $("title").value = stem(c.name); $("category").value = c.category;
+  $("favorite").setAttribute("aria-pressed", c.favorite);
   video.src = url("video", c);
   if (!editor.open) editor.showModal();
   video.focus();
@@ -194,6 +229,24 @@ $("close").onclick = () => busy || editor.close();
 $("vol").oninput = () => { video.volume = $("vol").value; localStorage.vol = $("vol").value; };
 $("vol").value = localStorage.vol ?? 0.5; video.volume = $("vol").value;
 
+async function mark(c, change) {
+  try {
+    await api("mark", { name: c.name, ...change });
+    Object.assign(c, change);
+    if (current?.name === c.name) { Object.assign(current, change); $("favorite").setAttribute("aria-pressed", current.favorite); }
+    await load();
+  } catch (e) { toast(e.message, true); }
+}
+$("favorite").onclick = () => mark(current, { favorite: !current.favorite });
+$("category").onchange = () => {
+  const category = $("category").value.trim().replace(/\s+/g, " ");
+  if (current && category !== current.category) mark(current, { category }).then(() => toast(category ? "Category: " + category : "Category removed."));
+};
+$("category").onkeydown = e => {
+  if (e.key === "Enter") video.focus();
+  if (e.key === "Escape") { e.preventDefault(); $("category").value = current.category; video.focus(); }
+};
+
 async function act(action, c) {
   if (busy) return;
   busy = true;
@@ -213,7 +266,7 @@ async function cut(discord) {
   busy = true; $("save").disabled = $("discord").disabled = true;
   video.pause(); toast("Creating clip …", false, true);
   try {
-    const { name } = await api("cut", { name: current.name, start, end, discord });
+    const { name } = await api("cut", { name: current.name, start, end, limit: discord ? +$("limit").value : 0 });
     if (discord) await api("copy", { name });
     await load();
     toast(discord ? "Done and copied. Press Ctrl + V in Discord." : "Saved: " + stem(name));
@@ -222,6 +275,8 @@ async function cut(discord) {
 }
 $("save").onclick = () => cut(false);
 $("discord").onclick = () => cut(true);
+if (localStorage.limit) $("limit").value = localStorage.limit;
+$("limit").onchange = () => { localStorage.limit = $("limit").value; };
 
 $("title").onkeydown = async e => {
   if (e.key === "Escape") { e.preventDefault(); $("title").value = stem(current.name); video.focus(); }
@@ -241,7 +296,7 @@ $("title").onblur = () => { if (current && !busy) $("title").value = stem(curren
 
 video.tabIndex = -1; video.onclick = toggle;
 editor.addEventListener("keydown", e => {
-  if (e.target === $("title") || e.ctrlKey || e.altKey) return;
+  if (["title", "category", "limit"].includes(e.target.id) || e.ctrlKey || e.altKey) return;
   const step = e.shiftKey ? 0.1 : 1, dir = { ArrowLeft: -1, ArrowRight: 1 }[e.key];
   if (dir && e.target !== $("vol")) {
     e.preventDefault(); video.pause();
@@ -252,6 +307,7 @@ editor.addEventListener("keydown", e => {
   else if (e.key === " " && e.target.tagName !== "BUTTON") { e.preventDefault(); toggle(); }
   else if (e.key.toLowerCase() === "i") setStart(video.currentTime);
   else if (e.key.toLowerCase() === "o") setEnd(video.currentTime);
+  else if (e.key.toLowerCase() === "f") $("favorite").click();
 });
 // return focus after a mouse click so Space keeps toggling playback
 editor.addEventListener("click", e => { if (e.detail && e.target.tagName === "BUTTON" && current) video.focus(); });
