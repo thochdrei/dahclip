@@ -1,4 +1,4 @@
-"""Self-test with synthetic clips in a temp folder: python test_clip_dashboard.py"""
+"""Self-test with synthetic clips in a temp folder: python test_clip_dashboard.py [path to the built exe]"""
 import json, os, re, subprocess, sys, tempfile, time, urllib.error, urllib.request
 from pathlib import Path
 from urllib.parse import quote
@@ -25,7 +25,8 @@ with tempfile.TemporaryDirectory() as d:
                     "-c:v", "libx264", "-preset", "ultrafast", "-b:v", "35M", "-g", "250", "-c:a", "aac", str(d / name)], check=True)
     subprocess.run(["ffmpeg", "-v", "error", "-f", "lavfi", "-i", "testsrc=s=640x360:r=30:d=0.6", str(d / "short.mp4")], check=True)
     (d / "secret.txt").write_text("x")
-    srv = subprocess.Popen([sys.executable, str(Path(__file__).with_name("clip_dashboard.pyw")), str(d), "--no-window"],
+    app = sys.argv[1:2] or [sys.executable, str(Path(__file__).with_name("clip_dashboard.pyw"))]
+    srv = subprocess.Popen([*app, str(d), "--no-window"],
                            env={**os.environ, "CLIP_PORT": str(PORT)})
     try:
         for _ in range(50):
@@ -70,4 +71,4 @@ with tempfile.TemporaryDirectory() as d:
         assert not list(d.glob("*.tmp"))
         print("OK")
     finally:
-        srv.kill(); srv.wait()
+        subprocess.run(["taskkill", "/F", "/T", "/PID", str(srv.pid)], capture_output=True); srv.wait()  # /T: the exe runs as two processes

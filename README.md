@@ -9,7 +9,9 @@ Two small tools for OBS on Windows:
 
 - Windows 11 and OBS 32 with the replay buffer enabled
 - `ffmpeg` and `ffprobe` in your `PATH`
-- For the dashboard: Python 3.12 and Microsoft Edge
+- For the dashboard: Microsoft Edge, and Python 3.12 unless you use the `.exe`
+
+ffmpeg can be installed with `winget install Gyan.FFmpeg`.
 
 ## OBS script
 
@@ -23,16 +25,28 @@ By default the script sets the OBS canvas and output to 1920x1080 and stretches 
 
 ## Dashboard
 
+Download `ClipDashboard.exe` from the [latest release](https://github.com/thochdrei/obs-clip-tools/releases/latest) and start it. To use a different clip folder, drag the folder onto the `.exe`. The file is not code-signed, so Windows may show a SmartScreen warning on first start.
+
+Or run it with Python:
+
 ```powershell
 pythonw clip_dashboard.pyw "D:\My Clips"
 ```
 
 Without an argument it uses `Videos\OBS` in your user folder. The dashboard only runs locally on `127.0.0.1` and exits when you close its window.
 
+## Build the exe
+
+```powershell
+pip install pyinstaller
+pyinstaller --onefile --windowed --name ClipDashboard --icon clip_dashboard.ico --add-data "clip_dashboard.html;." --add-data "clip_dashboard.css;." --add-data "clip_dashboard.ico;." clip_dashboard.pyw
+```
+
 ## Test
 
 ```powershell
 python test_clip_dashboard.py
+python test_clip_dashboard.py dist\ClipDashboard.exe
 ```
 
 Creates synthetic clips in a temp folder and never touches your real clips. One test clip ends up in the Recycle Bin.

@@ -7,6 +7,7 @@ import hashlib
 import json
 import os
 import re
+import shutil
 import subprocess
 import sys
 import tempfile
@@ -247,7 +248,9 @@ class Handler(BaseHTTPRequestHandler):
             self.reply((HERE / "clip_dashboard.ico").read_bytes(), "image/x-icon")
         elif url.path == "/api/clips":
             if not CLIPS.is_dir():
-                raise UserError(f"Folder not found: {CLIPS}")
+                raise UserError(f"Folder not found: {CLIPS}. Drag your clip folder onto the app to open it.")
+            if not (shutil.which("ffmpeg") and shutil.which("ffprobe")):
+                raise UserError("ffmpeg not found. Run \"winget install Gyan.FFmpeg\" and restart the app.")
             self.reply({"folder": str(CLIPS), "clips": list_clips()})
         elif url.path == "/thumb":
             self.reply(thumbnail(clip_path(name)), "image/jpeg", headers=[("Cache-Control", "max-age=86400")])
