@@ -1,6 +1,6 @@
 <img src="dahclip.svg" width="96" alt="dahclip logo">
 
-# OBS Clip Tools
+# dahclip
 
 Two small tools for OBS on Windows:
 
@@ -37,7 +37,7 @@ Favorites and manual categories are stored in `.clips.json` inside the clip fold
 
 Clips with several audio tracks show the tracks in the editor. Choose which ones are mixed into the new clip.
 
-Download `dahclip.exe` from the [latest release](https://github.com/thochdrei/obs-clip-tools/releases/latest) and start it. To use a different clip folder, drag the folder onto the `.exe`. The file is not code-signed, so Windows may show a SmartScreen warning on first start.
+Download `dahclip.exe` from the [latest release](https://github.com/thochdrei/dahclip/releases/latest) and start it. To use a different clip folder, drag the folder onto the `.exe`. The file is not code-signed, so Windows may show a SmartScreen warning on first start.
 
 Or run it with Python:
 
