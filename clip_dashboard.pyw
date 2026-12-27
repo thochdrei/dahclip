@@ -1,7 +1,7 @@
-"""Clip-Dashboard: Clips ansehen, schneiden, kopieren, umbenennen, löschen.
+"""Clip dashboard: view, trim, copy, rename and delete clips.
 
-Start: pythonw clip_dashboard.pyw [Clip-Ordner]
-Lokaler Server (nur 127.0.0.1) + Edge im App-Fenster. Braucht nur Python und ffmpeg.
+Start: pythonw clip_dashboard.pyw [clip folder]
+Local server (127.0.0.1 only) + Edge in an app window. Needs only Python and ffmpeg.
 """
 import hashlib
 import json
@@ -23,17 +23,17 @@ CLIPS = Path(ARGS[0]) if ARGS else Path.home() / "Videos" / "OBS"
 PORT = int(os.environ.get("CLIP_PORT", 47653))
 CACHE = Path(tempfile.gettempdir()) / "clip-dashboard"
 EXTS = {".mp4": "video/mp4", ".mov": "video/mp4", ".mkv": "video/x-matroska"}
-CHUNK = 4 * 1024 * 1024  # kleine Häppchen, damit Dateien nie lange offen (= gesperrt) sind
+CHUNK = 4 * 1024 * 1024  # small chunks, so files are never open (= locked) for long
 NO_WINDOW = subprocess.CREATE_NO_WINDOW
 DISCORD_BYTES = 10_000_000
 
 thumb_slots = threading.Semaphore(3)
 probe_pool = ThreadPoolExecutor(3)
-durations = {}  # (name, mtime, size) -> Sekunden, None = wird gerade ermittelt
+durations = {}  # (name, mtime, size) -> seconds, None = still being probed
 
 
 class UserError(Exception):
-    """Fehler, dessen Text der Nutzer sehen soll."""
+    """Error whose message is shown to the user."""
 
 
 def run(cmd, **kw):
@@ -42,12 +42,12 @@ def run(cmd, **kw):
 
 
 def clip_path(name):
-    """Nur Videodateien direkt im Clip-Ordner, keine Pfade."""
+    """Only video files directly inside the clip folder, no paths."""
     if not isinstance(name, str) or re.search(r'[\\/:*?"<>|\x00-\x1f]', name) or Path(name).suffix.lower() not in EXTS:
-        raise UserError("Ungültiger Dateiname")
+        raise UserError("Invalid file name")
     path = CLIPS / name
     if not path.is_file():
-        raise UserError("Clip nicht gefunden")
+        raise UserError("Clip not found")
     return path
 
 
@@ -63,7 +63,7 @@ def probe(path):
     try:
         return float(out)
     except ValueError:
-        return 0.0  # noch nicht fertig geschrieben oder defekt
+        return 0.0  # not fully written yet, or broken
 
 
 def list_clips():
@@ -86,14 +86,14 @@ def thumbnail(path):
     with thumb_slots:
         if not out.exists():
             tmp = out.with_suffix(f".{threading.get_ident()}.tmp")
-            for seek in ("1", "0"):  # Clips unter 1 s haben bei Sekunde 1 kein Bild
+            for seek in ("1", "0"):  # clips under 1 s have no frame at second 1
                 run(["ffmpeg", "-y", "-v", "error", "-ss", seek, "-i", str(path), "-frames:v", "1",
                      "-vf", "scale=480:-2", "-q:v", "4", "-f", "mjpeg", str(tmp)])
                 if tmp.exists() and tmp.stat().st_size:
                     os.replace(tmp, out)
                     break
     if not out.exists():
-        raise UserError("Kein Vorschaubild")
+        raise UserError("No thumbnail")
     return out.read_bytes()
 
 
@@ -102,8 +102,8 @@ def cut(name, start, end, discord):
     start, end = float(start), float(end)
     length = end - start
     if not (start >= 0 and 0.1 <= length < 24 * 3600):
-        raise UserError("Ausschnitt ist zu kurz")
-    out = free_path(f"{src.stem} ({'Discord' if discord else 'Schnitt'})", ".mp4")
+        raise UserError("Selection is too short")
+    out = free_path(f"{src.stem} ({'Discord' if discord else 'Cut'})", ".mp4")
     tmp = out.with_suffix(".tmp")
 
     def encode(rate):
@@ -118,18 +118,18 @@ def cut(name, start, end, discord):
             nv, x264 = ["-rc", "vbr", "-cq", "19", "-b:v", "0"], ["-crf", "18"]
         tail = ["-pix_fmt", "yuv420p", "-c:a", "aac", "-b:a", "128k" if rate else "192k",
                 "-movflags", "+faststart", "-f", "mp4", str(tmp)]
-        # Neu encodieren statt kopieren: sonst wäre der Schnitt nur auf ein paar Sekunden genau.
+        # Re-encode instead of stream copy: otherwise cuts would only be accurate to a few seconds.
         result = run(base + ["-c:v", "h264_nvenc", "-preset", "p5", *nv] + tail)
         if result.returncode:
             result = run(base + ["-c:v", "libx264", "-preset", "veryfast", *x264] + tail)
         if result.returncode:
-            raise UserError("ffmpeg: " + (result.stderr.strip().splitlines() or ["unbekannter Fehler"])[-1])
+            raise UserError("ffmpeg: " + (result.stderr.strip().splitlines() or ["unknown error"])[-1])
 
     try:
         if discord:
             rate = int(DISCORD_BYTES * 8 * 0.93 / length - 128_000)
             if rate < 300_000:
-                raise UserError("Zu lang für 10 MB, bitte kürzer schneiden (max. ca. 2:50 min)")
+                raise UserError("Too long for 10 MB, please trim it further (max. about 2:50 min)")
             rate = min(rate, 20_000_000)
             for _ in range(3):
                 encode(rate)
@@ -137,7 +137,7 @@ def cut(name, start, end, discord):
                     break
                 rate = int(rate * 0.85)
             else:
-                raise UserError("Clip passt nicht in 10 MB")
+                raise UserError("Clip does not fit into 10 MB")
         else:
             encode(None)
         os.replace(tmp, out)
@@ -150,30 +150,30 @@ def rename(name, new):
     src = clip_path(name)
     stem = re.sub(r'[\\/:*?"<>|\x00-\x1f]', "", str(new)).strip().rstrip(".")[:150]
     if not stem:
-        raise UserError("Name ist leer")
+        raise UserError("Name is empty")
     dst = CLIPS / (stem + src.suffix)
     if dst.exists() and not dst.samefile(src):
-        raise UserError("Name gibt es schon")
+        raise UserError("Name already exists")
     retry(lambda: src.rename(dst))
     return {"name": dst.name}
 
 
 def retry(action):
-    for attempt in range(6):  # Player kann die Datei noch einen Moment offen haben
+    for attempt in range(6):  # the player may still hold the file open for a moment
         try:
             return action()
         except PermissionError:
             if attempt == 5:
-                raise UserError("Datei wird gerade benutzt")
+                raise UserError("File is in use")
             time.sleep(0.25)
 
 
 def powershell(script, path):
-    # Pfad per Umgebungsvariable, nie im Befehlstext
+    # pass the path as an environment variable, never in the command text
     result = run(["powershell", "-NoProfile", "-STA", "-Command", "$ErrorActionPreference='Stop';" + script],
                  env={**os.environ, "CLIP": str(path)})
     if result.returncode:
-        raise UserError((result.stderr.strip().splitlines() or ["PowerShell-Fehler"])[0])
+        raise UserError((result.stderr.strip().splitlines() or ["PowerShell error"])[0])
 
 
 def copy(name):
@@ -186,7 +186,7 @@ def trash(name):
     powershell("Add-Type -AssemblyName Microsoft.VisualBasic;"
                "[Microsoft.VisualBasic.FileIO.FileSystem]::DeleteFile($env:CLIP,'OnlyErrorDialogs','SendToRecycleBin')", path)
     if path.exists():
-        raise UserError("Datei wird gerade benutzt")
+        raise UserError("File is in use")
     return {}
 
 
@@ -217,10 +217,10 @@ class Handler(BaseHTTPRequestHandler):
         self.wfile.write(body)
 
     def guarded(self, action):
-        # Fremde Webseiten aussperren (DNS-Rebinding)
+        # Keep other websites out (DNS rebinding)
         if self.headers.get("Host") != f"127.0.0.1:{PORT}":
             self.close_connection = True
-            return self.reply({"error": "Verboten"}, status=403)
+            return self.reply({"error": "Forbidden"}, status=403)
         try:
             action()
         except UserError as e:
@@ -245,14 +245,14 @@ class Handler(BaseHTTPRequestHandler):
             self.reply((HERE / "clip_dashboard.ico").read_bytes(), "image/x-icon")
         elif url.path == "/api/clips":
             if not CLIPS.is_dir():
-                raise UserError(f"Ordner nicht gefunden: {CLIPS}")
+                raise UserError(f"Folder not found: {CLIPS}")
             self.reply({"folder": str(CLIPS), "clips": list_clips()})
         elif url.path == "/thumb":
             self.reply(thumbnail(clip_path(name)), "image/jpeg", headers=[("Cache-Control", "max-age=86400")])
         elif url.path == "/video":
             self.video(clip_path(name))
         else:
-            self.reply({"error": "Nicht gefunden"}, status=404)
+            self.reply({"error": "Not found"}, status=404)
 
     def video(self, path):
         size = path.stat().st_size
@@ -268,32 +268,32 @@ class Handler(BaseHTTPRequestHandler):
                    [("Accept-Ranges", "bytes"), ("Content-Range", f"bytes {start}-{start + len(data) - 1}/{size}")])
 
     def post(self):
-        # Eigener Header erzwingt bei fremden Seiten einen CORS-Preflight, den es hier nicht gibt
+        # A custom header forces a CORS preflight for other sites, which this server never answers
         if self.headers.get("X-Clips") != "1":
             self.close_connection = True
-            return self.reply({"error": "Verboten"}, status=403)
+            return self.reply({"error": "Forbidden"}, status=403)
         data = json.loads(self.rfile.read(int(self.headers.get("Content-Length", 0))))
         action = ACTIONS.get(self.path.removeprefix("/api/"))
         if not action:
-            return self.reply({"error": "Nicht gefunden"}, status=404)
+            return self.reply({"error": "Not found"}, status=404)
         self.reply(action(**data))
 
 
 class Server(ThreadingHTTPServer):
     daemon_threads = True
-    allow_reuse_address = False  # sonst könnten unter Windows zwei Instanzen denselben Port belegen
+    allow_reuse_address = False  # otherwise two instances could bind the same port on Windows
 
 
 def open_window():
     for base in (os.environ.get("ProgramFiles(x86)"), os.environ.get("ProgramFiles")):
         edge = Path(base or "") / "Microsoft/Edge/Application/msedge.exe"
         if edge.is_file():
-            # Eigenes Profil: Prozess endet mit dem Fenster, danach beendet sich auch der Server
+            # Own profile: the process ends with the window, then the server exits too
             subprocess.run([str(edge), f"--app=http://127.0.0.1:{PORT}/", f"--user-data-dir={CACHE / 'edge'}",
                             "--window-size=1360,860", "--no-first-run", "--no-default-browser-check",
                             "--disable-background-mode", "--disable-extensions"])
             return
-    raise SystemExit("Microsoft Edge nicht gefunden")
+    raise SystemExit("Microsoft Edge not found")
 
 
 if __name__ == "__main__":
@@ -301,7 +301,7 @@ if __name__ == "__main__":
     try:
         server = Server(("127.0.0.1", PORT), Handler)
     except OSError:
-        open_window()  # läuft schon, nur Fenster öffnen
+        open_window()  # already running, just open a window
         raise SystemExit
     if "--no-window" in sys.argv:
         server.serve_forever()

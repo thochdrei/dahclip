@@ -1,31 +1,33 @@
 # OBS Clip Tools
 
-Zwei kleine Werkzeuge für OBS unter Windows:
+Two small tools for OBS on Windows:
 
-- **`clip_lengths.lua`**: OBS-Script mit bis zu 5 Clip-Hotkeys in verschiedenen Längen (z. B. 30 s, 1 min, 5 min), Clip-Sound und fester Aufnahme-Auflösung mit gestreckter Monitoraufnahme (z. B. 1440x1080 stretched auf 1920x1080).
-- **`clip_dashboard.pyw`**: Desktop-Fenster zum Ansehen, Schneiden, Umbenennen, Kopieren und Löschen der Clips, inklusive Export unter 10 MB für Discord.
+- **`clip_lengths.lua`**: OBS script with up to 5 clip hotkeys of different lengths (e.g. 30 s, 1 min, 5 min), a clip sound, and a fixed recording resolution with a stretched display capture (e.g. 1440x1080 stretched to 1920x1080).
+- **`clip_dashboard.pyw`**: desktop window to view, trim, rename, copy and delete your clips, including an under-10-MB export for Discord.
 
-## Voraussetzungen
+## Requirements
 
-- Windows 11, OBS 32 mit aktiviertem Replay-Puffer
-- `ffmpeg` und `ffprobe` im `PATH`
-- Für das Dashboard: Python 3.12 und Microsoft Edge
+- Windows 11 and OBS 32 with the replay buffer enabled
+- `ffmpeg` and `ffprobe` in your `PATH`
+- For the dashboard: Python 3.12 and Microsoft Edge
 
-## OBS-Script
+## OBS script
 
-1. In OBS **Tools > Scripts > +** `clip_lengths.lua` wählen. `clip.wav` muss im selben Ordner liegen.
-2. Clip-Längen in den Script-Einstellungen festlegen (Sekunden, 0 = aus).
-3. Unter **Settings > Hotkeys** Tasten für „Clip 1“ bis „Clip 5“ setzen.
+1. In OBS, open **Tools > Scripts > +** and choose `clip_lengths.lua`. Keep `clip.wav` in the same folder.
+2. Set the clip lengths in the script settings (seconds, 0 = off).
+3. Assign keys to "Clip 1" to "Clip 5" under **Settings > Hotkeys**.
 
-Der Replay-Puffer wird automatisch auf die längste Clip-Länge erhöht. Das kostet Arbeitsspeicher: 5 min bei 35 Mbit/s sind rund 1,3 GB.
+The replay buffer is raised automatically to the longest clip length. This uses memory: 5 minutes at 35 Mbit/s take about 1.3 GB.
+
+By default the script sets the OBS canvas and output to 1920x1080 and stretches display captures positioned at the top left to the full frame. You can change or turn off both in the script settings.
 
 ## Dashboard
 
 ```powershell
-pythonw clip_dashboard.pyw "D:\Meine Clips"
+pythonw clip_dashboard.pyw "D:\My Clips"
 ```
 
-Ohne Angabe wird `Videos\OBS` im Benutzerordner verwendet. Das Dashboard läuft nur lokal auf `127.0.0.1` und beendet sich mit dem Fenster.
+Without an argument it uses `Videos\OBS` in your user folder. The dashboard only runs locally on `127.0.0.1` and exits when you close its window.
 
 ## Test
 
@@ -33,8 +35,8 @@ Ohne Angabe wird `Videos\OBS` im Benutzerordner verwendet. Das Dashboard läuft 
 python test_clip_dashboard.py
 ```
 
-Erzeugt künstliche Clips in einem Temp-Ordner, echte Clips bleiben unberührt. Ein Testclip landet im Papierkorb.
+Creates synthetic clips in a temp folder and never touches your real clips. One test clip ends up in the Recycle Bin.
 
-## Lizenz
+## License
 
 [MIT](LICENSE)

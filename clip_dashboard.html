@@ -1,5 +1,5 @@
 <!DOCTYPE html>
-<html lang="de">
+<html lang="en">
 <head>
 <meta charset="utf-8">
 <meta name="viewport" content="width=device-width">
@@ -55,38 +55,38 @@ dialog[open] { display:flex; flex-direction:column; gap:12px; }
 <body>
 <header>
   <h1>Clips</h1><span id="count"></span>
-  <input id="search" type="search" placeholder="Suchen" aria-label="Clips suchen">
-  <select id="sort" aria-label="Sortierung">
-    <option value="new">Neueste zuerst</option><option value="old">Älteste zuerst</option><option value="big">Größte zuerst</option>
+  <input id="search" type="search" placeholder="Search" aria-label="Search clips">
+  <select id="sort" aria-label="Sort order">
+    <option value="new">Newest first</option><option value="old">Oldest first</option><option value="big">Largest first</option>
   </select>
 </header>
 <main id="grid"></main>
 <p id="empty" hidden></p>
 
-<dialog id="editor" aria-label="Clip ansehen und schneiden">
+<dialog id="editor" aria-label="View and trim clip">
   <div class="row">
-    <button id="close">Zurück</button>
-    <input id="title" aria-label="Name (Enter zum Umbenennen)" title="Zum Umbenennen ändern und Enter drücken" spellcheck="false">
-    <button data-act="copy">Kopieren</button>
-    <button data-act="show">Im Ordner zeigen</button>
-    <button data-act="trash" class="bad">Löschen</button>
+    <button id="close">Back</button>
+    <input id="title" aria-label="Name (press Enter to rename)" title="Edit and press Enter to rename" spellcheck="false">
+    <button data-act="copy">Copy</button>
+    <button data-act="show">Show in folder</button>
+    <button data-act="trash" class="bad">Delete</button>
   </div>
   <video id="player" playsinline></video>
   <div id="bar">
     <div id="sel"></div><div id="head"></div>
-    <button class="handle" id="hStart" aria-label="Anfang verschieben"></button>
-    <button class="handle" id="hEnd" aria-label="Ende verschieben"></button>
+    <button class="handle" id="hStart" aria-label="Move start"></button>
+    <button class="handle" id="hEnd" aria-label="Move end"></button>
   </div>
   <div class="row">
-    <button id="play">Abspielen</button>
-    <button id="setStart">Anfang hier</button>
-    <button id="setEnd">Ende hier</button>
-    <span class="times"><b id="now"></b> &nbsp; Auswahl <b id="range"></b></span>
-    <label class="row">Lautstärke <input id="vol" type="range" min="0" max="1" step="0.02" style="padding:0;accent-color:var(--accent)"></label>
-    <button id="discord" title="Verkleinert die Auswahl auf unter 10 MB und legt sie in die Zwischenablage">Für Discord (10 MB)</button>
-    <button id="save" class="main">Auswahl speichern</button>
+    <button id="play">Play</button>
+    <button id="setStart">Set start</button>
+    <button id="setEnd">Set end</button>
+    <span class="times"><b id="now"></b> &nbsp; Selection <b id="range"></b></span>
+    <label class="row">Volume <input id="vol" type="range" min="0" max="1" step="0.02" style="padding:0;accent-color:var(--accent)"></label>
+    <button id="discord" title="Shrinks the selection to under 10 MB and copies it to the clipboard">For Discord (10 MB)</button>
+    <button id="save" class="main">Save selection</button>
   </div>
-  <div class="hint">Leertaste: Play &nbsp; I / O: Anfang / Ende setzen &nbsp; Pfeiltasten: 1 s, mit Umschalt 0,1 s &nbsp; Esc: zurück. Das Original bleibt beim Schneiden erhalten.</div>
+  <div class="hint">Space: play &nbsp; I / O: set start / end &nbsp; Arrow keys: 1 s, with Shift 0.1 s &nbsp; Esc: back. Trimming never changes the original.</div>
 </dialog>
 <p id="toast" role="status" popover="manual"></p>
 
@@ -101,13 +101,13 @@ const clock = (s, tenths) => {
   const t = tenths ? Math.round(s * 10) / 10 : Math.round(s);
   return Math.floor(t / 60) + ":" + (t % 60).toFixed(tenths ? 1 : 0).padStart(tenths ? 4 : 2, "0");
 };
-const megabytes = b => (b / 1e6).toFixed(b < 1e7 ? 1 : 0).replace(".", ",") + " MB";
+const megabytes = b => (b / 1e6).toFixed(b < 1e7 ? 1 : 0) + " MB";
 
 let toastTimer;
 function toast(text, bad, sticky) {
   const t = $("toast");
   t.textContent = text; t.className = bad ? "bad" : "";
-  if (t.matches(":popover-open")) t.hidePopover();   // neu öffnen, damit er über dem Dialog liegt
+  if (t.matches(":popover-open")) t.hidePopover();   // reopen so it sits above the dialog
   t.showPopover();
   clearTimeout(toastTimer);
   if (!sticky) toastTimer = setTimeout(() => t.hidePopover(), bad ? 6000 : 2500);
@@ -127,23 +127,23 @@ async function load() {
     if (key === lastKey) return;
     lastKey = key; clips = data.clips;
     render(data.folder);
-  } catch (e) { $("empty").hidden = false; $("empty").textContent = "Clips konnten nicht geladen werden: " + e.message; }
+  } catch (e) { $("empty").hidden = false; $("empty").textContent = "Could not load clips: " + e.message; }
 }
 
-const cards = new Map();   // Karten wiederverwenden, sonst flackern die Vorschaubilder
+const cards = new Map();   // reuse cards, otherwise thumbnails flicker
 function card(c) {
   const key = c.name + c.mtime + c.size;
   let el = cards.get(key);
   if (!el) {
     el = document.createElement("article"); el.className = "card";
     el.innerHTML = `<button class="thumb"><img loading="lazy" alt=""><span class="time"></span></button>
-      <div class="name"></div><div class="meta"><span></span><button>Kopieren</button><button>Löschen</button></div>`;
+      <div class="name"></div><div class="meta"><span></span><button>Copy</button><button>Delete</button></div>`;
     const [thumb, copyBtn, delBtn] = el.querySelectorAll("button");
     el.querySelector("img").src = url("thumb", c);
-    thumb.setAttribute("aria-label", stem(c.name) + " öffnen");
+    thumb.setAttribute("aria-label", "Open " + stem(c.name));
     el.querySelector(".name").textContent = el.querySelector(".name").title = stem(c.name);
     el.querySelector(".meta span").textContent =
-      new Date(c.mtime * 1000).toLocaleString("de-DE", { dateStyle: "medium", timeStyle: "short" }) + ", " + megabytes(c.size);
+      new Date(c.mtime * 1000).toLocaleString("en-GB", { dateStyle: "medium", timeStyle: "short" }) + ", " + megabytes(c.size);
     thumb.onclick = () => { stopPreview(); openClip(c); };
     copyBtn.onclick = () => act("copy", c);
     delBtn.onclick = () => { stopPreview(); act("trash", c); };
@@ -170,9 +170,9 @@ function render(folder) {
   if (sort === "old") list.reverse();
   if (sort === "big") list.sort((a, b) => b.size - a.size);
   $("grid").replaceChildren(...list.map(card));
-  $("count").textContent = `${list.length} ${list.length === 1 ? "Clip" : "Clips"}, ${(list.reduce((s, c) => s + c.size, 0) / 1e9).toFixed(1).replace(".", ",")} GB`;
+  $("count").textContent = `${list.length} ${list.length === 1 ? "Clip" : "Clips"}, ${(list.reduce((s, c) => s + c.size, 0) / 1e9).toFixed(1)} GB`;
   $("empty").hidden = list.length > 0;
-  $("empty").textContent = q ? "Kein Clip passt zur Suche." : "Noch keine Clips" + (folder ? " in " + folder : "") + ".";
+  $("empty").textContent = q ? "No clips match your search." : "No clips yet" + (folder ? " in " + folder : "") + ".";
 }
 
 /* ---------- Editor ---------- */
@@ -189,7 +189,7 @@ function release() { video.pause(); video.removeAttribute("src"); video.load(); 
 editor.addEventListener("close", () => { release(); current = null; });
 editor.addEventListener("cancel", e => { if (busy) e.preventDefault(); });
 video.onloadedmetadata = () => { end = video.duration; draw(); };
-video.onerror = () => { if (current && video.getAttribute("src")) toast("Video kann hier nicht abgespielt werden.", true); };
+video.onerror = () => { if (current && video.getAttribute("src")) toast("This video cannot be played here.", true); };
 
 const dur = () => video.duration || current?.duration || 1;
 const pct = t => (t / dur() * 100) + "%";
@@ -199,12 +199,12 @@ function draw() {
   $("sel").style.width = pct(end - start);
   $("head").style.left = pct(video.currentTime);
   $("now").textContent = clock(video.currentTime, true);
-  $("range").textContent = `${clock(start, true)} – ${clock(end, true)} (${(end - start).toFixed(1).replace(".", ",")} s)`;
-  $("play").textContent = video.paused ? "Abspielen" : "Pause";
+  $("range").textContent = `${clock(start, true)} – ${clock(end, true)} (${(end - start).toFixed(1)} s)`;
+  $("play").textContent = video.paused ? "Play" : "Pause";
 }
 (function loop() {
   if (current) {
-    if (!video.paused && video.currentTime >= end - 0.02) video.currentTime = start;   // Auswahl in Schleife
+    if (!video.paused && video.currentTime >= end - 0.02) video.currentTime = start;   // loop the selection
     draw();
   }
   requestAnimationFrame(loop);
@@ -244,8 +244,8 @@ async function act(action, c) {
   try {
     if (action === "trash" && current) editor.close();
     await api(action, { name: c.name });
-    if (action === "copy") toast("Kopiert. Mit Strg + V einfügen, z. B. in Discord.");
-    if (action === "trash") toast("In den Papierkorb verschoben.");
+    if (action === "copy") toast("Copied. Paste with Ctrl + V, e.g. in Discord.");
+    if (action === "trash") toast("Moved to the Recycle Bin.");
     await load();
   } catch (e) { toast(e.message, true); }
   busy = false;
@@ -255,12 +255,12 @@ for (const b of document.querySelectorAll("[data-act]")) b.onclick = () => act(b
 async function cut(discord) {
   if (busy) return;
   busy = true; $("save").disabled = $("discord").disabled = true;
-  video.pause(); toast("Clip wird erstellt …", false, true);
+  video.pause(); toast("Creating clip …", false, true);
   try {
     const { name } = await api("cut", { name: current.name, start, end, discord });
     if (discord) await api("copy", { name });
     await load();
-    toast(discord ? "Fertig und kopiert. In Discord Strg + V drücken." : "Gespeichert: " + stem(name));
+    toast(discord ? "Done and copied. Press Ctrl + V in Discord." : "Saved: " + stem(name));
   } catch (e) { toast(e.message, true); }
   busy = false; $("save").disabled = $("discord").disabled = false;
 }
@@ -274,9 +274,9 @@ $("title").onkeydown = async e => {
   busy = true; release();
   try {
     const { name } = await api("rename", { name: c.name, new: $("title").value });
-    toast("Umbenannt."); current = { ...c, name };
+    toast("Renamed."); current = { ...c, name };
   } catch (err) { toast(err.message, true); }
-  // Player wieder an derselben Stelle öffnen
+  // reopen the player at the same position
   $("title").value = stem(current.name); video.src = url("video", current);
   video.addEventListener("loadedmetadata", () => { [start, end] = sel; seek(at); }, { once: true });
   busy = false; video.focus(); load();
@@ -297,7 +297,7 @@ editor.addEventListener("keydown", e => {
   else if (e.key.toLowerCase() === "i") setStart(video.currentTime);
   else if (e.key.toLowerCase() === "o") setEnd(video.currentTime);
 });
-// Nach Mausklick Fokus zurück, damit die Leertaste Play bleibt
+// return focus after a mouse click so Space keeps toggling playback
 editor.addEventListener("click", e => { if (e.detail && e.target.tagName === "BUTTON" && current) video.focus(); });
 
 $("search").oninput = $("sort").onchange = () => render();

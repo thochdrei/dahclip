@@ -1,7 +1,7 @@
--- Clip-Längen + Stretched-Aufnahme für OBS (Windows, OBS 32)
--- Clips: Hotkey speichert den Replay-Puffer, ffmpeg schneidet die letzten N Sekunden heraus (ohne Neu-Encodieren).
--- Auflösung: Aufnahme bleibt fest (Standard 1920x1080), die Monitoraufnahme wird darauf gestreckt,
--- egal welche Auflösung der Monitor gerade hat (z. B. 1440x1080 stretched).
+-- Clip lengths + stretched recording for OBS (Windows, OBS 32)
+-- Clips: a hotkey saves the replay buffer, ffmpeg cuts out the last N seconds (no re-encoding).
+-- Resolution: the recording size stays fixed (default 1920x1080) and the display capture is stretched to it,
+-- whatever resolution the monitor currently has (e.g. 1440x1080 stretched).
 
 local obs = obslua
 local ffi = require("ffi")
@@ -21,13 +21,13 @@ local libobs, frontend = ffi.load("obs"), ffi.load("obs-frontend-api")
 local SLOTS = 5
 local DEFAULTS = { 30, 60, 300, 0, 0 }
 
-local lengths = {}      -- Sekunden pro Slot, 0 = aus
+local lengths = {}      -- seconds per slot, 0 = off
 local hotkeys = {}
-local pending = {}      -- Längen, die auf den nächsten gespeicherten Replay warten
+local pending = {}      -- lengths waiting for the next saved replay
 local fix_res, stretch, ffmpeg = true, true, "ffmpeg"
 local rec_w, rec_h = 1920, 1080
 local sound_on, sound = true, ""
-local sound_buf         -- Referenz halten, PlaySoundW läuft asynchron
+local sound_buf         -- keep a reference, PlaySoundW runs asynchronously
 local restart_buffer = false
 local stretch_pending = false
 local last_size, tried_size
@@ -46,7 +46,7 @@ local function label(sec)
   return sec .. "s"
 end
 
--- Original wird nur gelöscht, wenn alle Schnitte geklappt haben.
+-- The original is only deleted if every cut succeeded.
 local function cut_command(path, secs)
   path = path:gsub("/", "\\")
   local base, ext = path:match("^(.*)(%.[^.\\]+)$")
@@ -65,8 +65,8 @@ end
 
 local function play_sound()
   if not sound_on then return end
-  if not libobs.os_file_exists(sound) then -- PlaySoundW meldet das bei SND_ASYNC nicht
-    obs.script_log(obs.LOG_WARNING, "Clip-Sound nicht gefunden: " .. sound)
+  if not libobs.os_file_exists(sound) then -- PlaySoundW does not report this with SND_ASYNC
+    obs.script_log(obs.LOG_WARNING, "Clip sound not found: " .. sound)
     return
   end
   sound_buf = wide(sound)
@@ -77,7 +77,7 @@ local function clip(slot)
   local sec = lengths[slot]
   if sec == 0 then return end
   if not obs.obs_frontend_replay_buffer_active() then
-    obs.script_log(obs.LOG_WARNING, "Replay-Puffer läuft nicht, kein Clip gespeichert.")
+    obs.script_log(obs.LOG_WARNING, "Replay buffer is not running, no clip saved.")
     return
   end
   pending[#pending + 1] = sec
@@ -90,7 +90,7 @@ local function on_event(event)
     pending = {}
     local path = obs.obs_frontend_get_last_replay()
     if path and path ~= "" then
-      play_sound() -- erst hier: Ton heißt, der Replay liegt auf der Platte
+      play_sound() -- only here: the sound means the replay is on disk
       shell32.ShellExecuteW(nil, wide("open"), wide("cmd.exe"), wide(cut_command(path, secs)), nil, 0)
     end
   elseif event == obs.OBS_FRONTEND_EVENT_REPLAY_BUFFER_STOPPED then
@@ -101,7 +101,7 @@ local function on_event(event)
   end
 end
 
----------------------------------------------------------------- Auflösung
+---------------------------------------------------------------- Resolution
 
 local function canvas_size()
   local ovi = obs.obs_video_info()
@@ -109,8 +109,8 @@ local function canvas_size()
   return ovi.base_width, ovi.base_height
 end
 
--- Monitoraufnahmen, die oben links anliegen, auf den ganzen Canvas strecken.
--- Die Stretch-Bounds bleiben am Element, OBS streckt danach jede Monitorauflösung selbst.
+-- Stretch display captures positioned at the top left to the full canvas.
+-- The stretch bounds stay on the item, so OBS then stretches any monitor resolution by itself.
 local function stretch_monitor_captures(w, h)
   local scenes = obs.obs_frontend_get_scenes()
   local pos, bounds = obs.vec2(), obs.vec2()
@@ -130,7 +130,7 @@ local function stretch_monitor_captures(w, h)
   obs.source_list_release(scenes)
 end
 
----------------------------------------------------------------- Abgleich (1x pro Sekunde)
+---------------------------------------------------------------- Sync (once per second)
 
 local function tick()
   local cfg = obs.obs_frontend_get_profile_config()
@@ -140,7 +140,7 @@ local function tick()
   local cw, ch = canvas_size()
   if not cw then return end
   local size = w .. "x" .. h
-  local stable = size == last_size -- erst reagieren, wenn der Wert 2 Ticks gleich bleibt (Tippen im Feld)
+  local stable = size == last_size -- react only once the value is unchanged for 2 ticks (typing in the field)
   last_size = size
 
   local same = w == cw and h == ch
@@ -153,7 +153,7 @@ local function tick()
 
   local section = obs.config_get_string(cfg, "Output", "Mode") == "Advanced" and "AdvOut" or "SimpleOutput"
   local longest = math.max(unpack(lengths))
-  -- ponytail: RecRBSize (MB-Limit) bleibt unberührt; OBS nutzt es nur bei CQP/CRF, nicht bei CBR/VBR.
+  -- ponytail: RecRBSize (MB limit) is left alone; OBS only uses it with CQP/CRF, not with CBR/VBR.
   local want_time = obs.config_get_int(cfg, section, "RecRBTime") < longest
 
   if not want_res and not want_time then
@@ -164,7 +164,7 @@ local function tick()
     return
   end
 
-  -- OBS kann das Video nur umstellen, wenn kein Output läuft. Aufnahme/Stream nie abbrechen, sondern warten.
+  -- OBS can only reset video while no output is active. Never interrupt a recording/stream, wait instead.
   if #pending > 0 or obs.obs_frontend_recording_active() or obs.obs_frontend_streaming_active()
       or obs.obs_frontend_virtualcam_active() then
     return
@@ -177,23 +177,23 @@ local function tick()
 
   if want_time then obs.config_set_int(cfg, section, "RecRBTime", longest) end
   if want_res then
-    tried_size = size -- pro Auflösung nur ein Versuch, sonst Endlosschleife bei Fehler
+    tried_size = size -- one attempt per resolution, otherwise a failure would loop forever
     stretch_pending = true
     for key, value in pairs({ BaseCX = w, BaseCY = h, OutputCX = w, OutputCY = h }) do
       obs.config_set_uint(cfg, "Video", key, value)
     end
-    obs.script_log(obs.LOG_INFO, "Auflösung: " .. cw .. "x" .. ch .. " -> " .. size)
-    -- Muss im UI-Thread laufen: direkt aus dem Timer (Grafik-Thread) wäre es ein Deadlock.
+    obs.script_log(obs.LOG_INFO, "Resolution: " .. cw .. "x" .. ch .. " -> " .. size)
+    -- Must run on the UI thread: calling it from the timer (graphics thread) would deadlock.
     libobs.obs_queue_task(0, ffi.cast("void (*)(void *)", frontend.obs_frontend_reset_video), nil, false)
   end
   obs.config_save_safe(cfg, "tmp", nil)
 end
 
----------------------------------------------------------------- OBS-Schnittstelle
+---------------------------------------------------------------- OBS interface
 
 function script_description()
-  return "<b>Clip-Längen + Stretched-Aufnahme</b><br>Hotkeys: Einstellungen &gt; Hotkeys &gt; \"Clip 1\" bis \"Clip 5\"."
-      .. "<br>Der Replay-Puffer muss laufen. Seine Länge wird automatisch auf den längsten Clip erhöht."
+  return "<b>Clip lengths + stretched recording</b><br>Hotkeys: Settings &gt; Hotkeys &gt; \"Clip 1\" to \"Clip 5\"."
+      .. "<br>The replay buffer must be running. Its length is raised automatically to fit the longest clip."
 end
 
 function script_defaults(settings)
@@ -210,14 +210,14 @@ end
 function script_properties()
   local p = obs.obs_properties_create()
   for i = 1, SLOTS do
-    obs.obs_properties_add_int(p, "len" .. i, "Clip " .. i .. " (Sekunden, 0 = aus)", 0, 1800, 5)
+    obs.obs_properties_add_int(p, "len" .. i, "Clip " .. i .. " (seconds, 0 = off)", 0, 1800, 5)
   end
-  obs.obs_properties_add_bool(p, "sound_on", "Sound, wenn Clip gespeichert ist")
-  obs.obs_properties_add_path(p, "sound", "Sound-Datei (WAV)", obs.OBS_PATH_FILE, "WAV (*.wav)", nil)
-  obs.obs_properties_add_bool(p, "fix_res", "Aufnahme-Auflösung festhalten")
-  obs.obs_properties_add_int(p, "rec_w", "Aufnahme Breite", 320, 7680, 2)
-  obs.obs_properties_add_int(p, "rec_h", "Aufnahme Höhe", 240, 4320, 2)
-  obs.obs_properties_add_bool(p, "stretch", "Monitoraufnahme auf volles Bild strecken")
+  obs.obs_properties_add_bool(p, "sound_on", "Play a sound when a clip is saved")
+  obs.obs_properties_add_path(p, "sound", "Sound file (WAV)", obs.OBS_PATH_FILE, "WAV (*.wav)", nil)
+  obs.obs_properties_add_bool(p, "fix_res", "Keep recording resolution fixed")
+  obs.obs_properties_add_int(p, "rec_w", "Recording width", 320, 7680, 2)
+  obs.obs_properties_add_int(p, "rec_h", "Recording height", 240, 4320, 2)
+  obs.obs_properties_add_bool(p, "stretch", "Stretch display capture to full frame")
   obs.obs_properties_add_path(p, "ffmpeg", "ffmpeg", obs.OBS_PATH_FILE, "ffmpeg.exe", nil)
   return p
 end
@@ -227,7 +227,7 @@ function script_update(settings)
     lengths[i] = obs.obs_data_get_int(settings, "len" .. i)
     if hotkeys[i] then
       obs.obs_hotkey_set_description(hotkeys[i],
-        "Clip " .. i .. (lengths[i] > 0 and " (" .. label(lengths[i]) .. ")" or " (aus)"))
+        "Clip " .. i .. (lengths[i] > 0 and " (" .. label(lengths[i]) .. ")" or " (off)"))
     end
   end
   fix_res = obs.obs_data_get_bool(settings, "fix_res")

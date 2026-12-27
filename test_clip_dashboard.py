@@ -1,4 +1,4 @@
-"""Selbsttest mit künstlichen Clips in einem Temp-Ordner: python test_clip_dashboard.py"""
+"""Self-test with synthetic clips in a temp folder: python test_clip_dashboard.py"""
 import json, os, subprocess, sys, tempfile, time, urllib.error, urllib.request
 from pathlib import Path
 from urllib.parse import quote
@@ -23,8 +23,8 @@ with tempfile.TemporaryDirectory() as d:
     d = Path(d); name = "Replay ä & 100% [30s].mp4"
     subprocess.run(["ffmpeg", "-v", "error", "-f", "lavfi", "-i", "testsrc2=s=1920x1080:r=60:d=30", "-f", "lavfi", "-i", "sine=440:d=30",
                     "-c:v", "libx264", "-preset", "ultrafast", "-b:v", "35M", "-g", "250", "-c:a", "aac", str(d / name)], check=True)
-    subprocess.run(["ffmpeg", "-v", "error", "-f", "lavfi", "-i", "testsrc=s=640x360:r=30:d=0.6", str(d / "kurz.mp4")], check=True)
-    (d / "geheim.txt").write_text("x")
+    subprocess.run(["ffmpeg", "-v", "error", "-f", "lavfi", "-i", "testsrc=s=640x360:r=30:d=0.6", str(d / "short.mp4")], check=True)
+    (d / "secret.txt").write_text("x")
     srv = subprocess.Popen([sys.executable, str(Path(__file__).with_name("clip_dashboard.pyw")), str(d), "--no-window"],
                            env={**os.environ, "CLIP_PORT": str(PORT)})
     try:
@@ -33,32 +33,32 @@ with tempfile.TemporaryDirectory() as d:
             except urllib.error.URLError: time.sleep(0.1)
         time.sleep(1.5)
         clips = {c["name"]: c for c in json.loads(req("/api/clips")[1])["clips"]}
-        assert set(clips) == {name, "kurz.mp4"} and abs(clips[name]["duration"] - 30) < 0.1, clips
+        assert set(clips) == {name, "short.mp4"} and abs(clips[name]["duration"] - 30) < 0.1, clips
         for n in clips:
             assert req("/thumb?name=" + quote(n))[1][:2] == b"\xff\xd8", n
         raw = (d / name).read_bytes()
         s, body, h = req("/video?name=" + quote(name), Range="bytes=1000-1999")
         assert s == 206 and body == raw[1000:2000] and h["Content-Range"] == f"bytes 1000-1999/{len(raw)}"
         assert req("/video?name=" + quote(name), Range=f"bytes={len(raw)}-")[0] == 416
-        # Schutz
+        # Protection
         assert req("/api/clips", Host="evil.example")[0] == 403
-        assert req("/api/trash", {"name": "kurz.mp4"}, **{"X-Clips": "0"})[0] == 403
-        for bad in ("../x.mp4", "geheim.txt", "C:\\x.mp4", "a.mp4:b.mp4", None):
+        assert req("/api/trash", {"name": "short.mp4"}, **{"X-Clips": "0"})[0] == 403
+        for bad in ("../x.mp4", "secret.txt", "C:\\x.mp4", "a.mp4:b.mp4", None):
             assert req("/api/trash", {"name": bad})[0] == 400, bad
-        # Schneiden: exakt, nicht nur auf Keyframes
+        # Trimming: exact, not just on keyframes
         t = time.time(); s, body, _ = req("/api/cut", {"name": name, "start": 3.3, "end": 10.8, "discord": False})
         assert s == 200, body
-        out = d / json.loads(body)["name"]; print("Schnitt", out.name, duration(out), f"{time.time()-t:.1f}s")
+        out = d / json.loads(body)["name"]; print("Cut", out.name, duration(out), f"{time.time()-t:.1f}s")
         assert abs(duration(out) - 7.5) < 0.05
         t = time.time(); s, body, _ = req("/api/cut", {"name": name, "start": 0, "end": 30, "discord": True})
         assert s == 200, body
         dc = d / json.loads(body)["name"]; print("Discord", dc.stat().st_size, duration(dc), f"{time.time()-t:.1f}s")
         assert dc.stat().st_size <= 10_000_000 and abs(duration(dc) - 30) < 0.1
         assert req("/api/cut", {"name": name, "start": 5, "end": 5, "discord": False})[0] == 400
-        assert (d / name).read_bytes() == raw, "Original verändert"
-        # Umbenennen, Löschen
+        assert (d / name).read_bytes() == raw, "original was modified"
+        # Rename, delete
         assert json.loads(req("/api/rename", {"name": out.name, "new": 'Ace: "wow"?'})[1])["name"] == "Ace wow.mp4"
-        assert req("/api/rename", {"name": "Ace wow.mp4", "new": "kurz"})[0] == 400
+        assert req("/api/rename", {"name": "Ace wow.mp4", "new": "short"})[0] == 400
         s, body, _ = req("/api/trash", {"name": "Ace wow.mp4"})
         assert s == 200 and not (d / "Ace wow.mp4").exists(), body
         assert not list(d.glob("*.tmp"))
