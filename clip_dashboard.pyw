@@ -105,21 +105,41 @@ def list_clips():
     return sorted(clips, key=lambda c: -c["mtime"])
 
 
-def thumbnail(path):
+def cached_image(path, kind, make):
+    """make(tmp) writes a JPEG; the result is kept until the clip changes"""
     st = path.stat()
-    out = CACHE / (hashlib.sha1(f"{path}|{st.st_mtime_ns}|{st.st_size}".encode()).hexdigest() + ".jpg")
+    out = CACHE / (hashlib.sha1(f"{path}|{st.st_mtime_ns}|{st.st_size}{kind}".encode()).hexdigest() + ".jpg")
     with thumb_slots:
         if not out.exists():
             tmp = out.with_suffix(f".{threading.get_ident()}.tmp")
-            for seek in ("1", "0"):  # clips under 1 s have no frame at second 1
-                run(["ffmpeg", "-y", "-v", "error", "-ss", seek, "-i", str(path), "-frames:v", "1",
-                     "-vf", "scale=480:-2", "-q:v", "4", "-f", "mjpeg", str(tmp)])
-                if tmp.exists() and tmp.stat().st_size:
-                    os.replace(tmp, out)
-                    break
+            make(tmp)
+            if tmp.exists() and tmp.stat().st_size:
+                os.replace(tmp, out)
     if not out.exists():
         raise UserError("No thumbnail")
     return out.read_bytes()
+
+
+def thumbnail(path):
+    def make(tmp):
+        for seek in ("1", "0"):  # clips under 1 s have no frame at second 1
+            run(["ffmpeg", "-y", "-v", "error", "-ss", seek, "-i", str(path), "-frames:v", "1",
+                 "-vf", "scale=480:-2", "-q:v", "4", "-f", "mjpeg", str(tmp)])
+            if tmp.exists() and tmp.stat().st_size:
+                return
+    return cached_image(path, "", make)
+
+
+def filmstrip(path, frames=12):
+    def make(tmp):
+        length, inputs = probe(path)[0], []
+        for i in range(frames):  # nearest keyframe is close enough and much faster than an exact seek
+            inputs += ["-noaccurate_seek", "-ss", f"{length * i / frames:.3f}", "-i", str(path)]
+        tiles = "".join(f"[{i}:v:0]scale=160:90:force_original_aspect_ratio=increase,crop=160:90,setsar=1[t{i}];" for i in range(frames))
+        run(["ffmpeg", "-y", "-v", "error", *inputs, "-filter_complex",
+             tiles + "".join(f"[t{i}]" for i in range(frames)) + f"hstack={frames}",
+             "-frames:v", "1", "-q:v", "5", "-f", "mjpeg", str(tmp)])
+    return cached_image(path, "|strip", make)
 
 
 def cut(name, start, end, limit=0):
@@ -303,6 +323,8 @@ class Handler(BaseHTTPRequestHandler):
             self.reply({"folder": str(CLIPS), "clips": list_clips()})
         elif url.path == "/thumb":
             self.reply(thumbnail(clip_path(name)), "image/jpeg", headers=[("Cache-Control", "max-age=86400")])
+        elif url.path == "/strip":
+            self.reply(filmstrip(clip_path(name)), "image/jpeg", headers=[("Cache-Control", "max-age=86400")])
         elif url.path == "/video":
             self.video(clip_path(name))
         else:
@@ -345,7 +367,8 @@ def open_window():
             # Own profile: the process ends with the window, then the server exits too
             subprocess.run([str(edge), f"--app=http://127.0.0.1:{PORT}/", f"--user-data-dir={CACHE / 'edge'}",
                             "--window-size=1360,860", "--no-first-run", "--no-default-browser-check",
-                            "--disable-background-mode", "--disable-extensions"])
+                            "--disable-background-mode", "--disable-extensions",
+                            "--autoplay-policy=no-user-gesture-required"])
             return
     raise SystemExit("Microsoft Edge not found")
 

@@ -37,6 +37,7 @@ with tempfile.TemporaryDirectory() as d:
         assert set(clips) == {name, "short.mp4"} and abs(clips[name]["duration"] - 30) < 0.1, clips
         for n in clips:
             assert req("/thumb?name=" + quote(n))[1][:2] == b"\xff\xd8", n
+            assert req("/strip?name=" + quote(n))[1][:2] == b"\xff\xd8", n
         raw = (d / name).read_bytes()
         s, body, h = req("/video?name=" + quote(name), Range="bytes=1000-1999")
         assert s == 206 and body == raw[1000:2000] and h["Content-Range"] == f"bytes 1000-1999/{len(raw)}"
