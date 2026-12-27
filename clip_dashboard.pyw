@@ -13,6 +13,7 @@ import sys
 import tempfile
 import threading
 import time
+import urllib.request
 import winreg
 from concurrent.futures import ThreadPoolExecutor
 from functools import cache
@@ -35,6 +36,8 @@ META = CLIPS / ".clips.json"  # favorites and manual categories: {file name: {"f
 thumb_slots = threading.Semaphore(3)
 probe_pool = ThreadPoolExecutor(3)
 meta_lock = threading.Lock()
+windows = set()  # one entry per open window, see Handler.alive
+last_seen = time.monotonic()  # last sign of life from a window or a second start
 probed = {}  # (name, mtime, size) -> (seconds, category tag), None = still being probed
 
 
@@ -374,6 +377,11 @@ class Handler(BaseHTTPRequestHandler):
             self.reply((HERE / "clip_dashboard.css").read_bytes(), "text/css; charset=utf-8")
         elif url.path == "/icon":
             self.reply((HERE / "clip_dashboard.ico").read_bytes(), "image/x-icon")
+        elif url.path == "/alive":
+            self.alive()
+        elif url.path == "/api/ping":
+            touch()
+            self.reply({"app": "dahclip"})
         elif url.path == "/api/clips":
             if not CLIPS.is_dir():
                 raise UserError(f"Folder not found: {CLIPS}. Drag your clip folder onto the app to open it.")
@@ -390,6 +398,21 @@ class Handler(BaseHTTPRequestHandler):
             self.video(clip_path(name))
         else:
             self.reply({"error": "Not found"}, status=404)
+
+    def alive(self):
+        """Stays connected as long as the window is open, the server lives by it"""
+        self.close_connection = True
+        self.send_response(200)
+        self.send_header("Content-Type", "text/event-stream")
+        self.end_headers()
+        windows.add(self)
+        try:
+            while True:
+                self.wfile.write(b": still here\n\n")
+                time.sleep(1)
+        finally:  # writing fails once the window is gone
+            windows.discard(self)
+            touch()
 
     def video(self, path):
         size = path.stat().st_size
@@ -421,27 +444,54 @@ class Server(ThreadingHTTPServer):
     allow_reuse_address = False  # otherwise two instances could bind the same port on Windows
 
 
+def touch():
+    global last_seen
+    last_seen = time.monotonic()
+
+
+def wait_for_close(edge):
+    """The Edge process says nothing about the window: if another one is still running, it hands the window over and ends"""
+    while True:
+        time.sleep(0.5)
+        # The first page load may take a while. A window without connection but with a running process may just be asleep.
+        limit = 10 if edge.poll() is not None else 60
+        if not windows and time.monotonic() - last_seen > limit:
+            return
+
+
+def already_running():
+    try:
+        with urllib.request.build_opener(urllib.request.ProxyHandler({})).open(f"http://127.0.0.1:{PORT}/api/ping", timeout=2) as r:
+            return json.load(r).get("app") == "dahclip"
+    except (OSError, ValueError):
+        return False
+
+
 def open_window():
     for base in (os.environ.get("ProgramFiles(x86)"), os.environ.get("ProgramFiles")):
         edge = Path(base or "") / "Microsoft/Edge/Application/msedge.exe"
         if edge.is_file():
-            # Own profile: the process ends with the window, then the server exits too
-            subprocess.run([str(edge), f"--app=http://127.0.0.1:{PORT}/", f"--user-data-dir={CACHE / 'edge'}",
+            touch()
+            return subprocess.Popen([str(edge), f"--app=http://127.0.0.1:{PORT}/", f"--user-data-dir={CACHE / 'edge'}",
                             "--window-size=1360,860", "--no-first-run", "--no-default-browser-check",
-                            "--disable-background-mode", "--disable-extensions",
-                            "--autoplay-policy=no-user-gesture-required"])
-            return
+                            "--disable-background-mode", "--disable-extensions"])
     raise SystemExit("Microsoft Edge not found")
 
 
 if __name__ == "__main__":
     CACHE.mkdir(parents=True, exist_ok=True)
-    try:
-        server = Server(("127.0.0.1", PORT), Handler)
-    except OSError:
-        open_window()  # already running, just open a window
-        raise SystemExit
+    for _ in range(20):
+        try:
+            server = Server(("127.0.0.1", PORT), Handler)
+            break
+        except OSError:
+            if already_running():  # the ping keeps it alive until the new window is connected
+                open_window()
+                raise SystemExit
+            time.sleep(0.25)  # it is just closing, take over
+    else:
+        raise SystemExit(f"Port {PORT} is used by another program")
     if "--no-window" in sys.argv:
         server.serve_forever()
     threading.Thread(target=server.serve_forever, daemon=True).start()
-    open_window()
+    wait_for_close(open_window())

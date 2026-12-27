@@ -33,8 +33,6 @@ When you press a clip hotkey, the script looks at the window in front and stores
 
 Each category shows the logo of the installed game, read from your PC (Windows list of installed programs and XboxGames folders). Games that are not installed get a colored bead. Click a clip's name to rename it. The editor shows a filmstrip of the clip in the trim bar.
 
-The interface plays short sounds when you hover and click. The speaker button in the top bar turns them off. If OBS records your desktop audio, these sounds end up in recordings and clips while you use dahclip.
-
 Favorites and manual categories are stored in `.clips.json` inside the clip folder.
 
 Download `dahclip.exe` from the [latest release](https://github.com/thochdrei/obs-clip-tools/releases/latest) and start it. To use a different clip folder, drag the folder onto the `.exe`. The file is not code-signed, so Windows may show a SmartScreen warning on first start.

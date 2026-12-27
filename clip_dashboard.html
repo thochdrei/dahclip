@@ -18,8 +18,6 @@
   <symbol id="i-folder" viewBox="0 0 24 24"><path d="M3 6h6l2 2h10v11H3z"/></symbol>
   <symbol id="i-back" viewBox="0 0 24 24"><path d="m15 5-7 7 7 7"/></symbol>
   <symbol id="i-next" viewBox="0 0 24 24"><path d="m9 5 7 7-7 7"/></symbol>
-  <symbol id="i-sound" viewBox="0 0 24 24"><path d="M4 9v6h4l5 4V5L8 9zM16 9a4 4 0 0 1 0 6M18.5 6.5a8 8 0 0 1 0 11"/></symbol>
-  <symbol id="i-mute" viewBox="0 0 24 24"><path d="M4 9v6h4l5 4V5L8 9zM16 9.5l5 5M21 9.5l-5 5"/></symbol>
 </svg>
 <header class="topbar">
   <img class="topbar__logo" src="/icon?v=2" alt="">
@@ -28,8 +26,6 @@
   <select id="sort" class="field" aria-label="Sort order">
     <option value="new">Newest first</option><option value="old">Oldest first</option><option value="big">Largest first</option><option value="category">By category</option>
   </select>
-  <button id="sound" class="btn btn--secondary btn--icon" aria-label="Interface sounds" title="Interface sounds on / off"><svg class="icon" aria-hidden="true"><use href="#i-sound"/></svg><svg class="icon" aria-hidden="true"><use href="#i-mute"/></svg></button>
-  <input id="soundVol" type="range" min="0" max="1" step="0.05" class="slider slider--short" aria-label="Interface sound volume" title="Interface sound volume">
   <nav id="filters" class="chips" aria-label="Filter clips"></nav>
 </header>
 <main id="grid" class="grid"></main>
@@ -92,44 +88,6 @@ const icon = n => `<svg class="icon" aria-hidden="true"><use href="#i-${n}"/></s
 let hues = new Map();   // category -> color, spread evenly so neighbors never look alike
 const megabytes = b => (b / 1e6).toFixed(b < 1e7 ? 1 : 0) + " MB";
 
-/* ---------- Sound: short glass tones, generated here, no files ---------- */
-let audio, master, idleTimer, lastHover = 0;
-function tone(freq, { at = 0, len = 0.12, gain = 0.2, to = freq } = {}) {
-  if (localStorage.sound === "off" || !document.hasFocus()) return;
-  if (!audio) {
-    audio = new AudioContext({ latencyHint: "interactive" });
-    master = audio.createGain(); master.connect(audio.destination); setSoundVolume();
-  }
-  clearTimeout(idleTimer); idleTimer = setTimeout(() => audio.suspend(), 8000);   // no audio load while idle
-  if (audio.state !== "running") {
-    audio.resume();
-    if (!navigator.userActivation.hasBeenActive) return;   // blocked until the first click, do not pile up tones
-  }
-  const t = audio.currentTime + at;
-  for (const [ratio, level, ring] of [[1, 1, 1], [2.76, 0.28, 0.5]]) {   // second partial makes it sound like glass
-    const osc = audio.createOscillator(), env = audio.createGain();
-    osc.frequency.setValueAtTime(freq * ratio, t);
-    osc.frequency.exponentialRampToValueAtTime(to * ratio, t + len * ring);
-    env.gain.setValueAtTime(0, t);
-    env.gain.linearRampToValueAtTime(gain * level, t + 0.004);
-    env.gain.exponentialRampToValueAtTime(0.0001, t + len * ring);
-    osc.connect(env).connect(master); osc.start(t); osc.stop(t + len * ring + 0.02);
-  }
-}
-const setSoundVolume = () => { if (master) master.gain.value = (localStorage.soundVol ?? 0.5) ** 2; };
-const SCALE = [784, 880, 1047, 1175, 1319, 1568, 1760];
-const sfx = {
-  hover: x => tone(SCALE[Math.min(6, Math.max(0, Math.floor(x / innerWidth * 7)))], { len: 0.09, gain: 0.1 }),
-  click: () => tone(620, { len: 0.07, gain: 0.3, to: 480 }),
-  tick: () => tone(1900, { len: 0.025, gain: 0.12 }),
-  open: () => [523, 784, 1047].forEach((f, i) => tone(f, { at: i * 0.045, len: 0.22, gain: 0.2 })),
-  close: () => [784, 523].forEach((f, i) => tone(f, { at: i * 0.05, len: 0.16, gain: 0.18 })),
-  star: () => [1047, 1319, 1568, 2093].forEach((f, i) => tone(f, { at: i * 0.05, len: 0.3, gain: 0.2 })),
-  trash: () => tone(330, { len: 0.25, gain: 0.35, to: 110 }),
-  done: () => [784, 988, 1175].forEach((f, i) => tone(f, { at: i * 0.07, len: 0.35, gain: 0.22 })),
-  error: () => [262, 208].forEach((f, i) => tone(f, { at: i * 0.11, len: 0.2, gain: 0.35 })),
-};
-
 /* ---------- Effects ---------- */
 function burst(x, y, sparks = 0, hue) {
   if (!motion) return;
@@ -154,18 +112,9 @@ function morph(from, to, change) {   // the clip grows out of its card and shrin
   t.ready.catch(() => {});
   t.finished.catch(() => {}).then(() => { to.style.viewTransitionName = ""; });
 }
-const HOVER = ".btn, .chip, .card, .timeline__handle, select.field";
-let lastScroll = 0;
-addEventListener("scroll", () => { lastScroll = performance.now(); }, { passive: true });
-document.addEventListener("pointerover", e => {
-  const el = e.target.closest(HOVER), now = performance.now();
-  if (!el || el.disabled || el.contains(e.relatedTarget) || e.buttons || now - lastHover < 45 || now - lastScroll < 150) return;
-  lastHover = now; sfx.hover(e.clientX);
-});
 document.addEventListener("pointerdown", e => {
   const el = e.target.closest(".btn, .chip, .card__thumb");
   if (!el || el.disabled) return;
-  if (!el.matches(".btn--favorite, .btn--destructive, .card__thumb, #close")) sfx.click();   // those have their own sound
   burst(e.clientX, e.clientY);
 });
 let tilted, pointer, tiltFrame;
@@ -183,18 +132,11 @@ $("grid").addEventListener("pointermove", e => { pointer = e; tiltFrame ||= requ
 $("grid").addEventListener("pointerleave", e => { pointer = e; tiltFrame ||= requestAnimationFrame(tilt); });
 
 const fill = el => el.style.setProperty("--fill", el.value * 100 + "%");
-function showSound() { $("sound").setAttribute("aria-pressed", localStorage.sound !== "off"); }
-$("sound").onclick = () => { localStorage.sound = localStorage.sound === "off" ? "on" : "off"; showSound(); sfx.done(); };
-$("soundVol").value = localStorage.soundVol ?? 0.5;
-$("soundVol").oninput = () => { localStorage.soundVol = $("soundVol").value; fill($("soundVol")); setSoundVolume(); sfx.tick(); };
-fill($("soundVol")); showSound();
-
 let toastTimer;
 function toast(text, bad, sticky) {
   const t = $("toast");
   t.textContent = text; t.className = bad ? "toast toast--error" : "toast";
   t.toggleAttribute("aria-busy", !!sticky);
-  if (bad) sfx.error();
   if (t.matches(":popover-open")) t.hidePopover();   // reopen so it sits above the dialog
   t.showPopover();
   clearTimeout(toastTimer);
@@ -231,7 +173,7 @@ async function rename(c, text) {
   const renamed = { ...c, name }, el = cards.get(keyOf(c));
   if (el) { cards.delete(keyOf(c)); cards.set(keyOf(renamed), el); }   // keep the card, its picture stays the same
   clips = clips.map(x => x.name === c.name ? renamed : x);
-  render(); toast("Renamed."); sfx.done();
+  render(); toast("Renamed.");
   return renamed;
 }
 function nameField(input, clip, save) {
@@ -373,7 +315,7 @@ function render(folder) {
 /* ---------- Editor ---------- */
 function openClip(c, from) {
   const show = () => {
-    current = c; start = 0; end = c.duration || 0;
+    current = c; start = last = 0; end = c.duration || 0;
     $("title").value = stem(c.name); $("category").value = c.category;
     $("favorite").setAttribute("aria-pressed", c.favorite);
     const i = shown.findIndex(x => x.name === c.name);
@@ -386,13 +328,11 @@ function openClip(c, from) {
     video.play().catch(() => {});
     draw();
   };
-  sfx.open();
   morph(from, from && video, show);
 }
 $("strip").onload = () => { $("strip").hidden = false; };
 const closeEditor = settled(() => {
   if (busy || !current) return;
-  sfx.close();
   morph(video, cards.get(keyOf(current))?.querySelector(".card__thumb"), () => editor.close());
 });
 const go = by => settled(() => {
@@ -418,38 +358,44 @@ function draw() {
 }
 function loop() {   // runs only while the editor is open
   if (!editor.open) return;
-  if (!video.paused && video.currentTime >= end - 0.02) video.currentTime = start;   // loop the selection
+  const t = video.currentTime;
+  if (!video.paused && last < end - 0.02 && t >= end - 0.02) seek(start);   // loop the selection, unless you skipped past it
+  else last = t;
   draw();
   requestAnimationFrame(loop);
 }
 
 const MIN = 0.2;
-const seek = t => { video.currentTime = Math.max(0, Math.min(dur(), t)); };
+let last = 0;   // position in the previous frame
+const seek = t => { video.currentTime = last = Math.max(0, Math.min(dur(), t)); };
+video.onended = () => { seek(start); video.play(); };
 function setStart(t) { start = Math.max(0, Math.min(t, end - MIN)); }
 function setEnd(t) { end = Math.min(dur(), Math.max(t, start + MIN)); }
 function toggle() {
   if (!video.paused) return video.pause();
-  if (video.currentTime < start || video.currentTime >= end - 0.05) seek(start);
+  if (Math.abs(video.currentTime - end) < 0.05 || video.ended) seek(start);
   video.play();
 }
 const timeAt = e => { const r = $("bar").getBoundingClientRect(); return Math.max(0, Math.min(1, (e.clientX - r.left) / r.width)) * dur(); };
-function drag(el, move) {
+function drag(el, move, resumeAtStart) {
   el.addEventListener("pointerdown", e => {
-    e.stopPropagation(); el.setPointerCapture(e.pointerId); video.pause();
-    let second;
-    const on = ev => {
-      const t = timeAt(ev), notch = Math.floor(t / Math.max(1, dur() / 60));   // clicks like a dial, at most 60 notches
-      move(t);
-      if (notch !== second) { second = notch; sfx.tick(); }
-    };
+    e.stopPropagation(); el.setPointerCapture(e.pointerId);
+    const playing = !video.paused;
+    video.pause();   // only while dragging
+    const on = ev => move(timeAt(ev));
     on(e);
     el.addEventListener("pointermove", on);
-    el.addEventListener("lostpointercapture", () => el.removeEventListener("pointermove", on), { once: true });
+    el.addEventListener("lostpointercapture", () => {
+      el.removeEventListener("pointermove", on);
+      if (!playing || !current) return;
+      if (resumeAtStart) seek(start);
+      video.play();
+    }, { once: true });
   });
 }
 drag($("bar"), seek);
 drag($("hStart"), t => { setStart(t); seek(start); });
-drag($("hEnd"), t => { setEnd(t); seek(end); });
+drag($("hEnd"), t => { setEnd(t); seek(end); }, true);
 $("setStart").onclick = () => setStart(video.currentTime);
 $("setEnd").onclick = () => setEnd(video.currentTime);
 $("play").onclick = toggle;
@@ -467,7 +413,7 @@ async function mark(c, change) {
 }
 function star(c, button) {
   const r = button.getBoundingClientRect(), on = !c.favorite;
-  if (on) { sfx.star(); burst(r.left + r.width / 2, r.top + r.height / 2, 12); } else sfx.click();
+  if (on) burst(r.left + r.width / 2, r.top + r.height / 2, 12);
   button.setAttribute("aria-pressed", on);   // react at once, mark() corrects it on failure
   return mark(c, { favorite: on });
 }
@@ -486,9 +432,9 @@ async function act(action, c) {
   busy = true;
   const el = cards.get(keyOf(c));
   try {
-    if (action === "trash") { sfx.trash(); if (current) editor.close(); el?.classList.add("card--leaving"); }
+    if (action === "trash") { if (current) editor.close(); el?.classList.add("card--leaving"); }
     await api(action, { name: c.name });
-    if (action === "copy") { toast("Copied. Paste with Ctrl + V, e.g. in Discord."); sfx.done(); }
+    if (action === "copy") toast("Copied. Paste with Ctrl + V, e.g. in Discord.");
     if (action === "trash") toast("Moved to the Recycle Bin.");
     await load();
   } catch (e) { el?.classList.remove("card--leaving"); toast(e.message, true); }
@@ -505,7 +451,6 @@ async function cut(discord) {
     if (discord) await api("copy", { name });
     await load();
     toast(discord ? "Done and copied. Press Ctrl + V in Discord." : "Saved: " + stem(name));
-    sfx.done();
   } catch (e) { toast(e.message, true); }
   busy = false; $("save").disabled = $("discord").disabled = false;
 }
@@ -531,7 +476,8 @@ editor.addEventListener("keydown", e => {
   if (["title", "category", "limit"].includes(e.target.id) || e.ctrlKey || e.altKey) return;
   const step = e.shiftKey ? 0.1 : 1, dir = { ArrowLeft: -1, ArrowRight: 1 }[e.key];
   if (dir && e.target !== $("vol")) {
-    e.preventDefault(); video.pause();
+    e.preventDefault();
+    if (e.target.matches(".timeline__handle")) video.pause();
     if (e.target === $("hStart")) { setStart(start + dir * step); seek(start); }
     else if (e.target === $("hEnd")) { setEnd(end + dir * step); seek(end); }
     else seek(video.currentTime + dir * step);
@@ -545,6 +491,7 @@ editor.addEventListener("keydown", e => {
 editor.addEventListener("click", e => { if (e.detail && e.target.tagName === "BUTTON" && current) video.focus(); });
 
 $("search").oninput = $("sort").onchange = () => render();
+new EventSource("/alive");   // tells the server that this window is open, reconnects by itself
 load();
 setInterval(() => { if (!document.hidden) load(); }, 3000);   // nothing to do while minimized
 document.addEventListener("visibilitychange", () => { if (!document.hidden) load(); });
