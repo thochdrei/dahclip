@@ -1,3 +1,5 @@
+<img src="dahclip.svg" width="96" alt="dahclip logo">
+
 # OBS Clip Tools
 
 Two small tools for OBS on Windows:

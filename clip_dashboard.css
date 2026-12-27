@@ -152,6 +152,7 @@ body::before {   /* own layer: painted once, never while scrolling */
   padding: 14px 18px; border-radius: 30px; box-shadow: var(--shine), var(--shadow-raised);
   background: hsl(var(--surface-solid) / .55); backdrop-filter: blur(28px) saturate(1.8);
 }
+.topbar__logo { width: 38px; height: 38px; }
 .topbar__title { margin: 0; font: 700 var(--text-xl)/1.2 var(--font-display); letter-spacing: -.02em; }
 .topbar__count { margin-right: auto; color: hsl(var(--muted-foreground)); }
 .grid { display: grid; grid-template-columns: repeat(auto-fill, minmax(270px, 1fr)); gap: 18px; padding: var(--space-6) var(--space-6) 80px; }
