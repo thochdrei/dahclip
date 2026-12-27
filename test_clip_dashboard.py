@@ -42,6 +42,7 @@ with tempfile.TemporaryDirectory() as d:
         s, body, h = req("/video?name=" + quote(name), Range="bytes=1000-1999")
         assert s == 206 and body == raw[1000:2000] and h["Content-Range"] == f"bytes 1000-1999/{len(raw)}"
         assert req("/video?name=" + quote(name), Range=f"bytes={len(raw)}-")[0] == 416
+        assert req("/logo?name=" + quote("..\\No such game"))[0] == 400
         # Design system: every class used in the HTML exists, colors only in the token block
         css, html = req("/style.css")[1].decode(), req("/")[1].decode()
         used = {c for v in re.findall(r'class(?:Name = bad \? |=)"([^"]+)"', html) for c in v.split()}

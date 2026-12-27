@@ -13,10 +13,13 @@ import sys
 import tempfile
 import threading
 import time
+import winreg
 from concurrent.futures import ThreadPoolExecutor
+from functools import cache
 from http.server import BaseHTTPRequestHandler, ThreadingHTTPServer
 from pathlib import Path
 from urllib.parse import parse_qs, urlsplit
+from xml.etree import ElementTree
 
 HERE = Path(__file__).resolve().parent
 ARGS = [a for a in sys.argv[1:] if not a.startswith("--")]
@@ -106,7 +109,7 @@ def list_clips():
 
 
 def cached_image(path, kind, make):
-    """make(tmp) writes a JPEG; the result is kept until the clip changes"""
+    """make(tmp) writes the image; the result is kept until the clip changes"""
     st = path.stat()
     out = CACHE / (hashlib.sha1(f"{path}|{st.st_mtime_ns}|{st.st_size}{kind}".encode()).hexdigest() + ".jpg")
     with thumb_slots:
@@ -140,6 +143,62 @@ def filmstrip(path, frames=12):
              tiles + "".join(f"[t{i}]" for i in range(frames)) + f"hstack={frames}",
              "-frames:v", "1", "-q:v", "5", "-f", "mjpeg", str(tmp)])
     return cached_image(path, "|strip", make)
+
+
+def plain(text):
+    return re.sub(r"[^a-z0-9]+", " ", text.lower()).strip()
+
+
+@cache
+def installed_icons():
+    """{plain program name or install folder: icon file} from the Windows list of installed programs"""
+    icons, uninstall = {}, r"Software\Microsoft\Windows\CurrentVersion\Uninstall"
+    for root, view in ((winreg.HKEY_CURRENT_USER, 0), (winreg.HKEY_LOCAL_MACHINE, winreg.KEY_WOW64_64KEY),
+                       (winreg.HKEY_LOCAL_MACHINE, winreg.KEY_WOW64_32KEY)):
+        try:
+            programs = winreg.OpenKey(root, uninstall, 0, winreg.KEY_READ | view)
+        except OSError:
+            continue
+        for i in range(winreg.QueryInfoKey(programs)[0]):
+            with winreg.OpenKey(programs, winreg.EnumKey(programs, i)) as program:
+                def value(name):
+                    try:
+                        return str(winreg.QueryValueEx(program, name)[0])
+                    except OSError:
+                        return ""
+                icon = Path(re.sub(r",-?\d+$", "", value("DisplayIcon")).strip('" '))
+                if icon.suffix.lower() in (".ico", ".exe") and icon.is_file():
+                    for name in (value("DisplayName"), Path(value("InstallLocation").strip('"')).name):
+                        if plain(name):
+                            icons.setdefault(plain(name), icon)
+    for drive in "CDEFGHIJKLMNOPQRSTUVWXYZ":  # Microsoft Store games are not in that list
+        for config in Path(f"{drive}:/XboxGames").glob("*/Content/MicrosoftGame.config"):
+            try:
+                icon = config.parent / ElementTree.parse(config).find("ShellVisuals").get("Square150x150Logo")
+            except (OSError, ElementTree.ParseError, AttributeError, TypeError):
+                continue
+            if icon.suffix.lower() == ".png" and icon.is_file():
+                icons.setdefault(plain(config.parent.parent.name), icon)
+    return icons
+
+
+def logo(category):
+    """Icon of the installed game, so no logos have to be shipped or downloaded"""
+    icons, name = installed_icons(), plain(category)
+    # "Roblox" is listed as "Roblox Player for <user>", "Minecraft" as "Minecraft for Windows"
+    icon = icons.get(name) or next((icons[k] for k in sorted(icons) if name and k.startswith(name + " ")), None)
+    if not icon:
+        raise UserError("No logo")
+    if icon.suffix.lower() == ".ico":
+        return icon.read_bytes(), "image/x-icon"
+    if icon.suffix.lower() == ".png":
+        return icon.read_bytes(), "image/png"
+
+    def make(tmp):
+        powershell("Add-Type -AssemblyName System.Drawing;"
+                   "[System.Drawing.Icon]::ExtractAssociatedIcon($env:CLIP).ToBitmap()"
+                   ".Save($env:OUT,[System.Drawing.Imaging.ImageFormat]::Png)", icon, OUT=str(tmp))
+    return cached_image(icon, "|logo", make), "image/png"
 
 
 def cut(name, start, end, limit=0):
@@ -237,10 +296,10 @@ def retry(action):
             time.sleep(0.25)
 
 
-def powershell(script, path):
+def powershell(script, path, **env):
     # pass the path as an environment variable, never in the command text
     result = run(["powershell", "-NoProfile", "-STA", "-Command", "$ErrorActionPreference='Stop';" + script],
-                 env={**os.environ, "CLIP": str(path)})
+                 env={**os.environ, "CLIP": str(path), **env})
     if result.returncode:
         raise UserError((result.stderr.strip().splitlines() or ["PowerShell error"])[0])
 
@@ -308,7 +367,7 @@ class Handler(BaseHTTPRequestHandler):
 
     def get(self):
         url = urlsplit(self.path)
-        name = parse_qs(url.query).get("name", [""])[0]
+        name = parse_qs(url.query).get("name", [""])[0]  # file name, for /logo the category
         if url.path == "/":
             self.reply((HERE / "clip_dashboard.html").read_bytes(), "text/html; charset=utf-8")
         elif url.path == "/style.css":
@@ -325,6 +384,8 @@ class Handler(BaseHTTPRequestHandler):
             self.reply(thumbnail(clip_path(name)), "image/jpeg", headers=[("Cache-Control", "max-age=86400")])
         elif url.path == "/strip":
             self.reply(filmstrip(clip_path(name)), "image/jpeg", headers=[("Cache-Control", "max-age=86400")])
+        elif url.path == "/logo":
+            self.reply(*logo(name), headers=[("Cache-Control", "max-age=86400")])
         elif url.path == "/video":
             self.video(clip_path(name))
         else:

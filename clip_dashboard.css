@@ -101,6 +101,12 @@ body::before {   /* own layer: painted once, never while scrolling */
     hsl(var(--hue) 80% 46%);
 }
 
+/* ---------- Game logo ---------- */
+.logo { flex: none; width: 20px; height: 20px; border-radius: 5px; object-fit: contain; }
+.badge { display: inline-flex; color: hsl(var(--tint)); }
+.card__badge { display: inline-flex; align-items: center; }
+.card__badge:empty { display: none; }
+
 /* ---------- Chip: filter toggle, state through aria-pressed ---------- */
 .chips { display: flex; flex-basis: 100%; flex-wrap: wrap; gap: var(--space-2); }
 .chip {
@@ -199,7 +205,6 @@ body::before {   /* own layer: painted once, never while scrolling */
 .card__category { overflow: hidden; margin-right: auto; color: hsl(var(--hue) 90% 80%); font-weight: 600; text-overflow: ellipsis; white-space: nowrap; }
 .card__info { flex: none; }
 
-.untinted .bead { display: none; }
 .untinted .card__category { color: hsl(var(--muted-foreground)); }
 
 /* ---------- Editor ---------- */

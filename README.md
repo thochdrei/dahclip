@@ -29,7 +29,7 @@ When you press a clip hotkey, the script looks at the window in front and stores
 
 ## Dashboard
 
-Click a clip's name to rename it. The editor shows a filmstrip of the clip in the trim bar.
+Each category shows the logo of the installed game, read from your PC (Windows list of installed programs and XboxGames folders). Games that are not installed get a colored bead. Click a clip's name to rename it. The editor shows a filmstrip of the clip in the trim bar.
 
 The interface plays short sounds when you hover and click. The speaker button in the top bar turns them off. If OBS records your desktop audio, these sounds end up in recordings and clips while you use the dashboard.
 

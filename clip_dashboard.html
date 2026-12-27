@@ -11,6 +11,7 @@
 <body>
 <svg class="sprite" aria-hidden="true">
   <symbol id="i-star" viewBox="0 0 24 24"><path d="m12 3 2.7 5.7 6.3.8-4.6 4.3 1.2 6.2-5.6-3-5.6 3 1.2-6.2L3 9.5l6.3-.8z"/></symbol>
+  <symbol id="i-chat" viewBox="0 0 24 24"><path d="M4 5h16v11h-9l-5 4v-4H4z"/></symbol>
   <symbol id="i-edit" viewBox="0 0 24 24"><path d="M4 20h4L19 9l-4-4L4 16zM13 7l4 4"/></symbol>
   <symbol id="i-copy" viewBox="0 0 24 24"><rect x="9" y="9" width="11" height="11" rx="2"/><path d="M5 15H4V4h11v1"/></symbol>
   <symbol id="i-trash" viewBox="0 0 24 24"><path d="M4 7h16M9 7V4h6v3M6 7l1 13h10l1-13M10 11v5M14 11v5"/></symbol>
@@ -247,6 +248,18 @@ function nameField(input, clip, save) {
   };
 }
 
+/* ---------- Game logo, or a bead in the category color if the game is not installed ---------- */
+const noLogo = new Set();
+function badge(category) {
+  const make = (tag, cls) => Object.assign(document.createElement(tag), { className: cls });
+  if (category === "Just Chatting") { const chat = make("span", "badge"); chat.innerHTML = icon("chat"); return chat; }
+  if (noLogo.has(category)) return make("i", "bead");
+  const img = make("img", "logo");
+  img.alt = ""; img.src = "/logo?name=" + encodeURIComponent(category);
+  img.onerror = () => { noLogo.add(category); img.replaceWith(make("i", "bead")); };
+  return img;
+}
+
 /* ---------- Cards ---------- */
 const cards = new Map();   // reuse cards, otherwise thumbnails flicker
 function newCard(c) {
@@ -258,7 +271,7 @@ function newCard(c) {
       <button class="btn btn--ghost btn--icon" aria-label="Copy" title="Copy">${icon("copy")}</button>
       <button class="btn btn--destructive btn--icon" aria-label="Delete" title="Delete">${icon("trash")}</button></div>
     <input class="card__name" aria-label="Clip name" title="Click to rename" spellcheck="false" maxlength="150" tabindex="-1">
-    <div class="card__meta"><i class="bead"></i><span class="card__category"></span><span class="card__info"></span></div>`;
+    <div class="card__meta"><span class="card__badge"></span><span class="card__category"></span><span class="card__info"></span></div>`;
   const [thumb, favBtn, nameBtn, copyBtn, delBtn] = el.querySelectorAll("button"), name = el.querySelector("input");
   el.querySelector("img").src = url("thumb", c);
   let timer, preview;
@@ -292,6 +305,7 @@ function card(c) {
   $$(".card__info").textContent = new Date(c.mtime * 1000).toLocaleString("en-GB", { day: "numeric", month: "short", hour: "2-digit", minute: "2-digit" }) + " · " + megabytes(c.size);
   $$(".card__time").textContent = c.duration ? clock(c.duration) : "…";
   tint(el, c.category);
+  if (el.badge !== c.category) { el.badge = c.category; $$(".card__badge").replaceChildren(...c.category ? [badge(c.category)] : []); }
   return el;
 }
 const tint = (el, category) => {
@@ -312,7 +326,7 @@ function renderFilters() {
   $("filters").replaceChildren(...all.map(([key, text, n]) => {
     const b = document.createElement("button");
     b.className = "chip"; b.dataset.filter = key; b.textContent = `${text} ${n}`;
-    if (key[0] === "=") { const bead = document.createElement("i"); bead.className = "bead"; b.prepend(bead); tint(b, text); }
+    if (key[0] === "=") { b.prepend(badge(text)); tint(b, text); }
     b.setAttribute("aria-pressed", key === filter);
     b.onclick = () => { filter = key; render(); };
     return b;
