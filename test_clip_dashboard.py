@@ -44,12 +44,10 @@ with tempfile.TemporaryDirectory() as d:
         assert req("/video?name=" + quote(name), Range=f"bytes={len(raw)}-")[0] == 416
         assert req("/logo?name=" + quote("..\\No such game"))[0] == 400
         # Design system: every class used in the HTML exists, colors only in the token block
-        css, html, record = (req(p)[1].decode() for p in ("/style.css", "/", "/record.js"))
+        css, html = req("/style.css")[1].decode(), req("/")[1].decode()
         used = {c for v in re.findall(r'class(?:Name = bad \? |=)"([^"]+)"', html) for c in v.split()}
-        used |= {c for v in re.findall(r'className: "([^"]+)"', record) for c in v.split()}
         assert used and not [c for c in used if not re.search(rf"\.{c}(?![\w-])", css)], used
         assert " style=" not in html and not re.search(r"#[0-9a-f]{3,8}\b|hsl\(\d", css + html.split("<script>")[0])
-        assert " style=" not in record and not set(re.findall(r'\$\("(\w+)"\)', record)) - set(re.findall(r'\bid="(\w+)"', html))
         assert not set(re.findall(r"var\((--[\w-]+)", css)) - set(re.findall(r"(--[\w-]+):", css))
         # Protection
         assert req("/api/clips", Host="evil.example")[0] == 403
@@ -78,11 +76,6 @@ with tempfile.TemporaryDirectory() as d:
             streams = subprocess.check_output(["ffprobe", "-v", "error", "-select_streams", "a", "-show_entries", "stream=index", "-of", "csv=p=0", str(d / json.loads(body)["name"])], text=True).split()
             assert len(streams) == count, (tracks, streams)
         assert req("/api/cut", {"name": "tracks.mp4", "start": 0, "end": 0.5, "tracks": ["0:v"]})[0] == 400
-        # OBS: settings are checked before anything is written
-        assert "running" in json.loads(req("/api/obs_status", {})[1]) and req("/api/obs_status", {}, **{"X-Clips": "0"})[0] == 403
-        assert req("/api/obs_encoder", {"profile": "../x"})[0] == 400
-        for bad in ("Dark/../../../../bin/64bit/obs64.exe", "Dark/x.svg", "../x.svg", "obs.ttf"):
-            assert req("/obs/" + bad)[0] == 400, bad
         # Categories and favorites: tag from the file, manual override, kept on cut and rename, gone after delete
         def info(n):
             time.sleep(0.8 if req("/api/clips") else 0)

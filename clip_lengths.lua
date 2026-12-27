@@ -38,8 +38,6 @@ local sound_buf         -- keep a reference, PlaySoundW runs asynchronously
 local restart_buffer = false
 local stretch_pending = false
 local last_size, tried_size
-local own              -- settings of this script
-local last_category    -- of the last window in front that was not dahclip
 
 ---------------------------------------------------------------- Clips
 
@@ -118,9 +116,7 @@ local function current_category()
   if ok == 0 then return end
   local title = ffi.new("wchar_t[256]")
   user32.GetWindowTextW(hwnd, title, 256)
-  if utf8(title) == "dahclip" then return last_category end -- clip button in dahclip: the game is behind it
-  last_category = category_for(utf8(buf), utf8(title))
-  return last_category
+  return category_for(utf8(buf), utf8(title))
 end
 
 ---------------------------------------------------------------- Saving clips
@@ -230,37 +226,11 @@ local function stretch_monitor_captures(w, h)
   obs.source_list_release(scenes)
 end
 
----------------------------------------------------------------- dahclip
-
--- dahclip talks to OBS through obs-websocket, which can access the profile config but not script settings.
--- So the settings are published as [dahclip] state, and changes arrive as JSON in [dahclip] set.
-local function sync_dahclip(cfg)
-  local wanted = obs.config_get_string(cfg, "dahclip", "set")
-  if wanted and wanted ~= "" then
-    obs.config_set_string(cfg, "dahclip", "set", "")
-    local new = obs.obs_data_create_from_json(wanted)
-    if new ~= nil then
-      obs.obs_data_erase(new, "ffmpeg") -- a program path is not accepted from outside
-      obs.obs_data_apply(own, new)
-      obs.obs_data_release(new)
-      load_hotkeys(own)
-      script_update(own)
-    end
-  end
-  script_save(own)
-  local state = obs.obs_data_get_json_with_defaults(own)
-  if state ~= obs.config_get_string(cfg, "dahclip", "state") then
-    obs.config_set_string(cfg, "dahclip", "state", state)
-  end
-end
-
 ---------------------------------------------------------------- Sync (once per second)
 
 local function tick()
   local cfg = obs.obs_frontend_get_profile_config()
   if cfg == nil then return end
-  current_category() -- remembers the game before dahclip comes to the front
-  sync_dahclip(cfg)
 
   local w, h = rec_w, rec_h
   local cw, ch = canvas_size()
@@ -367,22 +337,15 @@ function script_update(settings)
   if ffmpeg == "" then ffmpeg = "ffmpeg" end
 end
 
-function load_hotkeys(settings)
-  for i = 1, SLOTS do
-    local saved = obs.obs_data_get_array(settings, "hotkey" .. i)
-    obs.obs_hotkey_load(hotkeys[i], saved)
-    obs.obs_data_array_release(saved)
-  end
-end
-
 function script_load(settings)
   for i = 1, SLOTS do
     hotkeys[i] = obs.obs_hotkey_register_frontend("clip_lengths_" .. i, "Clip " .. i, function(pressed)
       if pressed then clip(i) end
     end)
+    local saved = obs.obs_data_get_array(settings, "hotkey" .. i)
+    obs.obs_hotkey_load(hotkeys[i], saved)
+    obs.obs_data_array_release(saved)
   end
-  own = settings
-  load_hotkeys(settings)
   script_update(settings)
   obs.obs_frontend_add_event_callback(on_event)
   obs.timer_add(tick, 1000)
