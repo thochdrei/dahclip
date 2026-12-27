@@ -1,0 +1,307 @@
+<!DOCTYPE html>
+<html lang="de">
+<head>
+<meta charset="utf-8">
+<meta name="viewport" content="width=device-width">
+<title>Clips</title>
+<link rel="icon" href="/icon">
+<style>
+:root { color-scheme: dark; --bg:#101214; --panel:#191c1f; --line:#2b3035; --text:#eceef0; --dim:#9aa3ab; --accent:#ffb224; --bad:#ff6b5e; }
+* { box-sizing: border-box; }
+body { margin:0; background:var(--bg); color:var(--text); font:14px/1.45 "Segoe UI Variable Text","Segoe UI",sans-serif; }
+button,input,select { font:inherit; color:inherit; background:var(--panel); border:1px solid var(--line); border-radius:6px; padding:7px 12px; }
+button { cursor:pointer; white-space:nowrap; }
+button:hover { border-color:#4a525a; background:#22262a; }
+button:disabled { opacity:.5; cursor:default; }
+button.main { background:var(--accent); border-color:var(--accent); color:#1b1200; font-weight:600; }
+button.main:hover { background:#ffc352; }
+button.bad:hover { border-color:var(--bad); color:var(--bad); }
+:focus-visible { outline:2px solid var(--accent); outline-offset:2px; }
+header { position:sticky; top:0; z-index:2; display:flex; gap:10px; align-items:center; padding:14px 22px; background:var(--bg); border-bottom:1px solid var(--line); }
+h1 { font-size:20px; margin:0; }
+#count { color:var(--dim); margin-right:auto; }
+#search { width:min(280px,35vw); }
+#grid { display:grid; grid-template-columns:repeat(auto-fill,minmax(250px,1fr)); gap:20px 16px; padding:20px 22px 80px; }
+.card { min-width:0; }
+.thumb { position:relative; display:block; width:100%; padding:0; aspect-ratio:16/9; overflow:hidden; background:#000; }
+.thumb img,.thumb video { position:absolute; inset:0; width:100%; height:100%; object-fit:contain; }
+.thumb:hover { border-color:var(--accent); }
+.time { position:absolute; right:7px; bottom:7px; padding:1px 6px; border-radius:4px; background:#000c; font-variant-numeric:tabular-nums; font-size:12px; }
+.name { margin-top:7px; font-weight:600; overflow:hidden; text-overflow:ellipsis; white-space:nowrap; }
+.meta { display:flex; align-items:center; color:var(--dim); font-size:12px; }
+.meta span { margin-right:auto; }
+.meta button { border:0; background:none; padding:3px 7px; color:var(--dim); }
+.meta button:hover { color:var(--text); background:#22262a; }
+#empty { padding:80px 22px; text-align:center; color:var(--dim); }
+dialog { width:100vw; height:100vh; max-width:none; max-height:none; margin:0; padding:14px 22px 18px; border:0; background:var(--bg); color:var(--text); }
+dialog[open] { display:flex; flex-direction:column; gap:12px; }
+.row { display:flex; gap:8px; align-items:center; flex-wrap:wrap; }
+#title { flex:1; min-width:160px; font-size:16px; font-weight:600; background:none; border-color:transparent; }
+#title:hover,#title:focus { border-color:var(--line); }
+#player { flex:1; min-height:0; width:100%; background:#000; border-radius:6px; }
+#bar { position:relative; height:46px; margin:0 9px; background:var(--panel); border-radius:4px; cursor:pointer; touch-action:none; user-select:none; }
+#sel { position:absolute; top:0; bottom:0; background:#ffb22433; border-block:2px solid var(--accent); }
+.handle { position:absolute; top:-3px; bottom:-3px; width:18px; margin-left:-9px; padding:0; border:0; border-radius:4px; background:var(--accent); cursor:ew-resize; touch-action:none; }
+.handle:hover { background:#ffc352; }
+.handle::after { content:""; position:absolute; inset:15px 8px; background:#1b1200; }
+#head { position:absolute; top:-3px; bottom:-3px; width:2px; margin-left:-1px; background:#fff; pointer-events:none; }
+.times { font-variant-numeric:tabular-nums; color:var(--dim); margin-right:auto; }
+.times b { color:var(--text); }
+.hint { color:var(--dim); font-size:12px; }
+#toast { position:fixed; left:50%; bottom:26px; translate:-50% 0; margin:0; padding:10px 16px; border:1px solid var(--line); border-radius:6px; background:#22262a; color:var(--text); max-width:80vw; }
+#toast.bad { border-color:var(--bad); }
+</style>
+</head>
+<body>
+<header>
+  <h1>Clips</h1><span id="count"></span>
+  <input id="search" type="search" placeholder="Suchen" aria-label="Clips suchen">
+  <select id="sort" aria-label="Sortierung">
+    <option value="new">Neueste zuerst</option><option value="old">Älteste zuerst</option><option value="big">Größte zuerst</option>
+  </select>
+</header>
+<main id="grid"></main>
+<p id="empty" hidden></p>
+
+<dialog id="editor" aria-label="Clip ansehen und schneiden">
+  <div class="row">
+    <button id="close">Zurück</button>
+    <input id="title" aria-label="Name (Enter zum Umbenennen)" title="Zum Umbenennen ändern und Enter drücken" spellcheck="false">
+    <button data-act="copy">Kopieren</button>
+    <button data-act="show">Im Ordner zeigen</button>
+    <button data-act="trash" class="bad">Löschen</button>
+  </div>
+  <video id="player" playsinline></video>
+  <div id="bar">
+    <div id="sel"></div><div id="head"></div>
+    <button class="handle" id="hStart" aria-label="Anfang verschieben"></button>
+    <button class="handle" id="hEnd" aria-label="Ende verschieben"></button>
+  </div>
+  <div class="row">
+    <button id="play">Abspielen</button>
+    <button id="setStart">Anfang hier</button>
+    <button id="setEnd">Ende hier</button>
+    <span class="times"><b id="now"></b> &nbsp; Auswahl <b id="range"></b></span>
+    <label class="row">Lautstärke <input id="vol" type="range" min="0" max="1" step="0.02" style="padding:0;accent-color:var(--accent)"></label>
+    <button id="discord" title="Verkleinert die Auswahl auf unter 10 MB und legt sie in die Zwischenablage">Für Discord (10 MB)</button>
+    <button id="save" class="main">Auswahl speichern</button>
+  </div>
+  <div class="hint">Leertaste: Play &nbsp; I / O: Anfang / Ende setzen &nbsp; Pfeiltasten: 1 s, mit Umschalt 0,1 s &nbsp; Esc: zurück. Das Original bleibt beim Schneiden erhalten.</div>
+</dialog>
+<p id="toast" role="status" popover="manual"></p>
+
+<script>
+const $ = id => document.getElementById(id);
+const video = $("player"), editor = $("editor");
+let clips = [], current = null, start = 0, end = 0, busy = false, lastKey = "";
+
+const url = (kind, c) => `/${kind}?name=${encodeURIComponent(c.name)}&v=${c.mtime}`;
+const stem = n => n.replace(/\.[^.]+$/, "");
+const clock = (s, tenths) => {
+  const t = tenths ? Math.round(s * 10) / 10 : Math.round(s);
+  return Math.floor(t / 60) + ":" + (t % 60).toFixed(tenths ? 1 : 0).padStart(tenths ? 4 : 2, "0");
+};
+const megabytes = b => (b / 1e6).toFixed(b < 1e7 ? 1 : 0).replace(".", ",") + " MB";
+
+let toastTimer;
+function toast(text, bad, sticky) {
+  const t = $("toast");
+  t.textContent = text; t.className = bad ? "bad" : "";
+  if (t.matches(":popover-open")) t.hidePopover();   // neu öffnen, damit er über dem Dialog liegt
+  t.showPopover();
+  clearTimeout(toastTimer);
+  if (!sticky) toastTimer = setTimeout(() => t.hidePopover(), bad ? 6000 : 2500);
+}
+
+async function api(action, data) {
+  const r = await fetch("/api/" + action, data && { method: "POST", headers: { "X-Clips": "1" }, body: JSON.stringify(data) });
+  const j = await r.json();
+  if (!r.ok) throw new Error(j.error);
+  return j;
+}
+
+async function load() {
+  try {
+    const data = await api("clips");
+    const key = JSON.stringify(data);
+    if (key === lastKey) return;
+    lastKey = key; clips = data.clips;
+    render(data.folder);
+  } catch (e) { $("empty").hidden = false; $("empty").textContent = "Clips konnten nicht geladen werden: " + e.message; }
+}
+
+const cards = new Map();   // Karten wiederverwenden, sonst flackern die Vorschaubilder
+function card(c) {
+  const key = c.name + c.mtime + c.size;
+  let el = cards.get(key);
+  if (!el) {
+    el = document.createElement("article"); el.className = "card";
+    el.innerHTML = `<button class="thumb"><img loading="lazy" alt=""><span class="time"></span></button>
+      <div class="name"></div><div class="meta"><span></span><button>Kopieren</button><button>Löschen</button></div>`;
+    const [thumb, copyBtn, delBtn] = el.querySelectorAll("button");
+    el.querySelector("img").src = url("thumb", c);
+    thumb.setAttribute("aria-label", stem(c.name) + " öffnen");
+    el.querySelector(".name").textContent = el.querySelector(".name").title = stem(c.name);
+    el.querySelector(".meta span").textContent =
+      new Date(c.mtime * 1000).toLocaleString("de-DE", { dateStyle: "medium", timeStyle: "short" }) + ", " + megabytes(c.size);
+    thumb.onclick = () => { stopPreview(); openClip(c); };
+    copyBtn.onclick = () => act("copy", c);
+    delBtn.onclick = () => { stopPreview(); act("trash", c); };
+    let timer, preview;
+    function stopPreview() {
+      clearTimeout(timer);
+      if (preview) { preview.removeAttribute("src"); preview.load(); preview.remove(); preview = null; }
+    }
+    thumb.onmouseenter = () => timer = setTimeout(() => {
+      preview = document.createElement("video");
+      Object.assign(preview, { muted: true, loop: true, autoplay: true, src: url("video", c) });
+      thumb.insertBefore(preview, thumb.lastElementChild);
+    }, 350);
+    thumb.onmouseleave = stopPreview;
+    cards.set(key, el);
+  }
+  el.querySelector(".time").textContent = c.duration ? clock(c.duration) : "…";
+  return el;
+}
+
+function render(folder) {
+  const q = $("search").value.trim().toLowerCase(), sort = $("sort").value;
+  const list = clips.filter(c => c.name.toLowerCase().includes(q));
+  if (sort === "old") list.reverse();
+  if (sort === "big") list.sort((a, b) => b.size - a.size);
+  $("grid").replaceChildren(...list.map(card));
+  $("count").textContent = `${list.length} ${list.length === 1 ? "Clip" : "Clips"}, ${(list.reduce((s, c) => s + c.size, 0) / 1e9).toFixed(1).replace(".", ",")} GB`;
+  $("empty").hidden = list.length > 0;
+  $("empty").textContent = q ? "Kein Clip passt zur Suche." : "Noch keine Clips" + (folder ? " in " + folder : "") + ".";
+}
+
+/* ---------- Editor ---------- */
+function openClip(c) {
+  current = c; start = 0; end = c.duration || 0;
+  $("title").value = stem(c.name);
+  video.src = url("video", c);
+  if (!editor.open) editor.showModal();
+  video.focus();
+  video.play().catch(() => {});
+  draw();
+}
+function release() { video.pause(); video.removeAttribute("src"); video.load(); }
+editor.addEventListener("close", () => { release(); current = null; });
+editor.addEventListener("cancel", e => { if (busy) e.preventDefault(); });
+video.onloadedmetadata = () => { end = video.duration; draw(); };
+video.onerror = () => { if (current && video.getAttribute("src")) toast("Video kann hier nicht abgespielt werden.", true); };
+
+const dur = () => video.duration || current?.duration || 1;
+const pct = t => (t / dur() * 100) + "%";
+function draw() {
+  $("hStart").style.left = $("sel").style.left = pct(start);
+  $("hEnd").style.left = pct(end);
+  $("sel").style.width = pct(end - start);
+  $("head").style.left = pct(video.currentTime);
+  $("now").textContent = clock(video.currentTime, true);
+  $("range").textContent = `${clock(start, true)} – ${clock(end, true)} (${(end - start).toFixed(1).replace(".", ",")} s)`;
+  $("play").textContent = video.paused ? "Abspielen" : "Pause";
+}
+(function loop() {
+  if (current) {
+    if (!video.paused && video.currentTime >= end - 0.02) video.currentTime = start;   // Auswahl in Schleife
+    draw();
+  }
+  requestAnimationFrame(loop);
+})();
+
+const MIN = 0.2;
+const seek = t => { video.currentTime = Math.max(0, Math.min(dur(), t)); };
+function setStart(t) { start = Math.max(0, Math.min(t, end - MIN)); }
+function setEnd(t) { end = Math.min(dur(), Math.max(t, start + MIN)); }
+function toggle() {
+  if (!video.paused) return video.pause();
+  if (video.currentTime < start || video.currentTime >= end - 0.05) seek(start);
+  video.play();
+}
+const timeAt = e => { const r = $("bar").getBoundingClientRect(); return Math.max(0, Math.min(1, (e.clientX - r.left) / r.width)) * dur(); };
+function drag(el, move) {
+  el.addEventListener("pointerdown", e => {
+    e.stopPropagation(); el.setPointerCapture(e.pointerId); video.pause(); move(timeAt(e));
+    const on = ev => move(timeAt(ev));
+    el.addEventListener("pointermove", on);
+    el.addEventListener("lostpointercapture", () => el.removeEventListener("pointermove", on), { once: true });
+  });
+}
+drag($("bar"), seek);
+drag($("hStart"), t => { setStart(t); seek(start); });
+drag($("hEnd"), t => { setEnd(t); seek(end); });
+$("setStart").onclick = () => setStart(video.currentTime);
+$("setEnd").onclick = () => setEnd(video.currentTime);
+$("play").onclick = toggle;
+$("close").onclick = () => busy || editor.close();
+$("vol").oninput = () => { video.volume = $("vol").value; localStorage.vol = $("vol").value; };
+$("vol").value = localStorage.vol ?? 0.5; video.volume = $("vol").value;
+
+async function act(action, c) {
+  if (busy) return;
+  busy = true;
+  try {
+    if (action === "trash" && current) editor.close();
+    await api(action, { name: c.name });
+    if (action === "copy") toast("Kopiert. Mit Strg + V einfügen, z. B. in Discord.");
+    if (action === "trash") toast("In den Papierkorb verschoben.");
+    await load();
+  } catch (e) { toast(e.message, true); }
+  busy = false;
+}
+for (const b of document.querySelectorAll("[data-act]")) b.onclick = () => act(b.dataset.act, current);
+
+async function cut(discord) {
+  if (busy) return;
+  busy = true; $("save").disabled = $("discord").disabled = true;
+  video.pause(); toast("Clip wird erstellt …", false, true);
+  try {
+    const { name } = await api("cut", { name: current.name, start, end, discord });
+    if (discord) await api("copy", { name });
+    await load();
+    toast(discord ? "Fertig und kopiert. In Discord Strg + V drücken." : "Gespeichert: " + stem(name));
+  } catch (e) { toast(e.message, true); }
+  busy = false; $("save").disabled = $("discord").disabled = false;
+}
+$("save").onclick = () => cut(false);
+$("discord").onclick = () => cut(true);
+
+$("title").onkeydown = async e => {
+  if (e.key === "Escape") { e.preventDefault(); $("title").value = stem(current.name); video.focus(); }
+  if (e.key !== "Enter" || busy) return;
+  const c = current, at = video.currentTime, sel = [start, end];
+  busy = true; release();
+  try {
+    const { name } = await api("rename", { name: c.name, new: $("title").value });
+    toast("Umbenannt."); current = { ...c, name };
+  } catch (err) { toast(err.message, true); }
+  // Player wieder an derselben Stelle öffnen
+  $("title").value = stem(current.name); video.src = url("video", current);
+  video.addEventListener("loadedmetadata", () => { [start, end] = sel; seek(at); }, { once: true });
+  busy = false; video.focus(); load();
+};
+$("title").onblur = () => { if (current && !busy) $("title").value = stem(current.name); };
+
+video.tabIndex = -1; video.style.outline = "none"; video.onclick = toggle;
+editor.addEventListener("keydown", e => {
+  if (e.target === $("title") || e.ctrlKey || e.altKey) return;
+  const step = e.shiftKey ? 0.1 : 1, dir = { ArrowLeft: -1, ArrowRight: 1 }[e.key];
+  if (dir && e.target !== $("vol")) {
+    e.preventDefault(); video.pause();
+    if (e.target === $("hStart")) { setStart(start + dir * step); seek(start); }
+    else if (e.target === $("hEnd")) { setEnd(end + dir * step); seek(end); }
+    else seek(video.currentTime + dir * step);
+  }
+  else if (e.key === " " && e.target.tagName !== "BUTTON") { e.preventDefault(); toggle(); }
+  else if (e.key.toLowerCase() === "i") setStart(video.currentTime);
+  else if (e.key.toLowerCase() === "o") setEnd(video.currentTime);
+});
+// Nach Mausklick Fokus zurück, damit die Leertaste Play bleibt
+editor.addEventListener("click", e => { if (e.detail && e.target.tagName === "BUTTON" && current) video.focus(); });
+
+$("search").oninput = $("sort").onchange = () => render();
+load(); setInterval(load, 3000);
+</script>
+</body>
+</html>
