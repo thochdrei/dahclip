@@ -5,90 +5,45 @@
 <meta name="viewport" content="width=device-width">
 <title>Clips</title>
 <link rel="icon" href="/icon">
-<style>
-:root { color-scheme: dark; --bg:#101214; --panel:#191c1f; --line:#2b3035; --text:#eceef0; --dim:#9aa3ab; --accent:#ffb224; --bad:#ff6b5e; }
-* { box-sizing: border-box; }
-body { margin:0; background:var(--bg); color:var(--text); font:14px/1.45 "Segoe UI Variable Text","Segoe UI",sans-serif; }
-button,input,select { font:inherit; color:inherit; background:var(--panel); border:1px solid var(--line); border-radius:6px; padding:7px 12px; }
-button { cursor:pointer; white-space:nowrap; }
-button:hover { border-color:#4a525a; background:#22262a; }
-button:disabled { opacity:.5; cursor:default; }
-button.main { background:var(--accent); border-color:var(--accent); color:#1b1200; font-weight:600; }
-button.main:hover { background:#ffc352; }
-button.bad:hover { border-color:var(--bad); color:var(--bad); }
-:focus-visible { outline:2px solid var(--accent); outline-offset:2px; }
-header { position:sticky; top:0; z-index:2; display:flex; gap:10px; align-items:center; padding:14px 22px; background:var(--bg); border-bottom:1px solid var(--line); }
-h1 { font-size:20px; margin:0; }
-#count { color:var(--dim); margin-right:auto; }
-#search { width:min(280px,35vw); }
-#grid { display:grid; grid-template-columns:repeat(auto-fill,minmax(250px,1fr)); gap:20px 16px; padding:20px 22px 80px; }
-.card { min-width:0; }
-.thumb { position:relative; display:block; width:100%; padding:0; aspect-ratio:16/9; overflow:hidden; background:#000; }
-.thumb img,.thumb video { position:absolute; inset:0; width:100%; height:100%; object-fit:contain; }
-.thumb:hover { border-color:var(--accent); }
-.time { position:absolute; right:7px; bottom:7px; padding:1px 6px; border-radius:4px; background:#000c; font-variant-numeric:tabular-nums; font-size:12px; }
-.name { margin-top:7px; font-weight:600; overflow:hidden; text-overflow:ellipsis; white-space:nowrap; }
-.meta { display:flex; align-items:center; color:var(--dim); font-size:12px; }
-.meta span { margin-right:auto; }
-.meta button { border:0; background:none; padding:3px 7px; color:var(--dim); }
-.meta button:hover { color:var(--text); background:#22262a; }
-#empty { padding:80px 22px; text-align:center; color:var(--dim); }
-dialog { width:100vw; height:100vh; max-width:none; max-height:none; margin:0; padding:14px 22px 18px; border:0; background:var(--bg); color:var(--text); }
-dialog[open] { display:flex; flex-direction:column; gap:12px; }
-.row { display:flex; gap:8px; align-items:center; flex-wrap:wrap; }
-#title { flex:1; min-width:160px; font-size:16px; font-weight:600; background:none; border-color:transparent; }
-#title:hover,#title:focus { border-color:var(--line); }
-#player { flex:1; min-height:0; width:100%; background:#000; border-radius:6px; }
-#bar { position:relative; height:46px; margin:0 9px; background:var(--panel); border-radius:4px; cursor:pointer; touch-action:none; user-select:none; }
-#sel { position:absolute; top:0; bottom:0; background:#ffb22433; border-block:2px solid var(--accent); }
-.handle { position:absolute; top:-3px; bottom:-3px; width:18px; margin-left:-9px; padding:0; border:0; border-radius:4px; background:var(--accent); cursor:ew-resize; touch-action:none; }
-.handle:hover { background:#ffc352; }
-.handle::after { content:""; position:absolute; inset:15px 8px; background:#1b1200; }
-#head { position:absolute; top:-3px; bottom:-3px; width:2px; margin-left:-1px; background:#fff; pointer-events:none; }
-.times { font-variant-numeric:tabular-nums; color:var(--dim); margin-right:auto; }
-.times b { color:var(--text); }
-.hint { color:var(--dim); font-size:12px; }
-#toast { position:fixed; left:50%; bottom:26px; translate:-50% 0; margin:0; padding:10px 16px; border:1px solid var(--line); border-radius:6px; background:#22262a; color:var(--text); max-width:80vw; }
-#toast.bad { border-color:var(--bad); }
-</style>
+<link rel="stylesheet" href="/style.css">
 </head>
 <body>
-<header>
-  <h1>Clips</h1><span id="count"></span>
-  <input id="search" type="search" placeholder="Search" aria-label="Search clips">
-  <select id="sort" aria-label="Sort order">
+<header class="topbar">
+  <h1 class="topbar__title">Clips</h1><span id="count" class="topbar__count"></span>
+  <input id="search" class="field field--search" type="search" placeholder="Search" aria-label="Search clips">
+  <select id="sort" class="field" aria-label="Sort order">
     <option value="new">Newest first</option><option value="old">Oldest first</option><option value="big">Largest first</option>
   </select>
 </header>
-<main id="grid"></main>
-<p id="empty" hidden></p>
+<main id="grid" class="grid"></main>
+<p id="empty" class="empty" hidden></p>
 
-<dialog id="editor" aria-label="View and trim clip">
+<dialog id="editor" class="editor" aria-label="View and trim clip">
   <div class="row">
-    <button id="close">Back</button>
-    <input id="title" aria-label="Name (press Enter to rename)" title="Edit and press Enter to rename" spellcheck="false">
-    <button data-act="copy">Copy</button>
-    <button data-act="show">Show in folder</button>
-    <button data-act="trash" class="bad">Delete</button>
+    <button id="close" class="btn btn--ghost">Back</button>
+    <input id="title" class="field field--title" aria-label="Name (press Enter to rename)" title="Edit and press Enter to rename" spellcheck="false">
+    <button data-act="copy" class="btn btn--secondary">Copy</button>
+    <button data-act="show" class="btn btn--secondary">Show in folder</button>
+    <button data-act="trash" class="btn btn--destructive">Delete</button>
   </div>
-  <video id="player" playsinline></video>
-  <div id="bar">
-    <div id="sel"></div><div id="head"></div>
-    <button class="handle" id="hStart" aria-label="Move start"></button>
-    <button class="handle" id="hEnd" aria-label="Move end"></button>
+  <video id="player" class="player" playsinline></video>
+  <div id="bar" class="timeline">
+    <div id="sel" class="timeline__selection"></div><div id="head" class="timeline__playhead"></div>
+    <button class="timeline__handle" id="hStart" aria-label="Move start"></button>
+    <button class="timeline__handle" id="hEnd" aria-label="Move end"></button>
   </div>
   <div class="row">
-    <button id="play">Play</button>
-    <button id="setStart">Set start</button>
-    <button id="setEnd">Set end</button>
+    <button id="play" class="btn btn--secondary">Play</button>
+    <button id="setStart" class="btn btn--secondary">Set start</button>
+    <button id="setEnd" class="btn btn--secondary">Set end</button>
     <span class="times"><b id="now"></b> &nbsp; Selection <b id="range"></b></span>
-    <label class="row">Volume <input id="vol" type="range" min="0" max="1" step="0.02" style="padding:0;accent-color:var(--accent)"></label>
-    <button id="discord" title="Shrinks the selection to under 10 MB and copies it to the clipboard">For Discord (10 MB)</button>
-    <button id="save" class="main">Save selection</button>
+    <label class="row">Volume <input id="vol" type="range" min="0" max="1" step="0.02" class="slider"></label>
+    <button id="discord" class="btn btn--secondary" title="Shrinks the selection to under 10 MB and copies it to the clipboard">For Discord (10 MB)</button>
+    <button id="save" class="btn btn--primary">Save selection</button>
   </div>
   <div class="hint">Space: play &nbsp; I / O: set start / end &nbsp; Arrow keys: 1 s, with Shift 0.1 s &nbsp; Esc: back. Trimming never changes the original.</div>
 </dialog>
-<p id="toast" role="status" popover="manual"></p>
+<p id="toast" class="toast" role="status" popover="manual"></p>
 
 <script>
 const $ = id => document.getElementById(id);
@@ -106,7 +61,7 @@ const megabytes = b => (b / 1e6).toFixed(b < 1e7 ? 1 : 0) + " MB";
 let toastTimer;
 function toast(text, bad, sticky) {
   const t = $("toast");
-  t.textContent = text; t.className = bad ? "bad" : "";
+  t.textContent = text; t.className = bad ? "toast toast--error" : "toast";
   if (t.matches(":popover-open")) t.hidePopover();   // reopen so it sits above the dialog
   t.showPopover();
   clearTimeout(toastTimer);
@@ -136,13 +91,14 @@ function card(c) {
   let el = cards.get(key);
   if (!el) {
     el = document.createElement("article"); el.className = "card";
-    el.innerHTML = `<button class="thumb"><img loading="lazy" alt=""><span class="time"></span></button>
-      <div class="name"></div><div class="meta"><span></span><button>Copy</button><button>Delete</button></div>`;
+    el.innerHTML = `<button class="card__thumb"><img loading="lazy" alt=""><span class="card__time"></span></button>
+      <div class="card__name"></div><div class="card__meta"><span class="card__info"></span>
+        <button class="btn btn--ghost btn--sm">Copy</button><button class="btn btn--destructive btn--sm">Delete</button></div>`;
     const [thumb, copyBtn, delBtn] = el.querySelectorAll("button");
     el.querySelector("img").src = url("thumb", c);
     thumb.setAttribute("aria-label", "Open " + stem(c.name));
-    el.querySelector(".name").textContent = el.querySelector(".name").title = stem(c.name);
-    el.querySelector(".meta span").textContent =
+    el.querySelector(".card__name").textContent = el.querySelector(".card__name").title = stem(c.name);
+    el.querySelector(".card__info").textContent =
       new Date(c.mtime * 1000).toLocaleString("en-GB", { dateStyle: "medium", timeStyle: "short" }) + ", " + megabytes(c.size);
     thumb.onclick = () => { stopPreview(); openClip(c); };
     copyBtn.onclick = () => act("copy", c);
@@ -160,7 +116,7 @@ function card(c) {
     thumb.onmouseleave = stopPreview;
     cards.set(key, el);
   }
-  el.querySelector(".time").textContent = c.duration ? clock(c.duration) : "…";
+  el.querySelector(".card__time").textContent = c.duration ? clock(c.duration) : "…";
   return el;
 }
 
@@ -283,7 +239,7 @@ $("title").onkeydown = async e => {
 };
 $("title").onblur = () => { if (current && !busy) $("title").value = stem(current.name); };
 
-video.tabIndex = -1; video.style.outline = "none"; video.onclick = toggle;
+video.tabIndex = -1; video.onclick = toggle;
 editor.addEventListener("keydown", e => {
   if (e.target === $("title") || e.ctrlKey || e.altKey) return;
   const step = e.shiftKey ? 0.1 : 1, dir = { ArrowLeft: -1, ArrowRight: 1 }[e.key];

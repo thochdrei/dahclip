@@ -241,6 +241,8 @@ class Handler(BaseHTTPRequestHandler):
         name = parse_qs(url.query).get("name", [""])[0]
         if url.path == "/":
             self.reply((HERE / "clip_dashboard.html").read_bytes(), "text/html; charset=utf-8")
+        elif url.path == "/style.css":
+            self.reply((HERE / "clip_dashboard.css").read_bytes(), "text/css; charset=utf-8")
         elif url.path == "/icon":
             self.reply((HERE / "clip_dashboard.ico").read_bytes(), "image/x-icon")
         elif url.path == "/api/clips":

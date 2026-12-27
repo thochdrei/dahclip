@@ -1,5 +1,5 @@
 """Self-test with synthetic clips in a temp folder: python test_clip_dashboard.py"""
-import json, os, subprocess, sys, tempfile, time, urllib.error, urllib.request
+import json, os, re, subprocess, sys, tempfile, time, urllib.error, urllib.request
 from pathlib import Path
 from urllib.parse import quote
 
@@ -40,6 +40,12 @@ with tempfile.TemporaryDirectory() as d:
         s, body, h = req("/video?name=" + quote(name), Range="bytes=1000-1999")
         assert s == 206 and body == raw[1000:2000] and h["Content-Range"] == f"bytes 1000-1999/{len(raw)}"
         assert req("/video?name=" + quote(name), Range=f"bytes={len(raw)}-")[0] == 416
+        # Design system: every class used in the HTML exists, colors only in the token block
+        css, html = req("/style.css")[1].decode(), req("/")[1].decode()
+        used = {c for v in re.findall(r'class(?:Name = bad \? |=)"([^"]+)"', html) for c in v.split()}
+        assert used and not [c for c in used if not re.search(rf"\.{c}(?![\w-])", css)], used
+        assert " style=" not in html and not re.search(r"#[0-9a-f]{3,8}\b|hsl\(\d", css + html.split("<script>")[0])
+        assert not set(re.findall(r"var\((--[\w-]+)", css)) - set(re.findall(r"(--[\w-]+):", css))
         # Protection
         assert req("/api/clips", Host="evil.example")[0] == 403
         assert req("/api/trash", {"name": "short.mp4"}, **{"X-Clips": "0"})[0] == 403
