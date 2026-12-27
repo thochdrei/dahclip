@@ -3,13 +3,13 @@
 Two small tools for OBS on Windows:
 
 - **`clip_lengths.lua`**: OBS script with up to 5 clip hotkeys of different lengths (e.g. 30 s, 1 min, 5 min), a clip sound, automatic game detection, and a fixed recording resolution with a stretched display capture (e.g. 1440x1080 stretched to 1920x1080).
-- **`clip_dashboard.pyw`**: desktop window to view, trim, rename, copy and delete your clips, filter them by game, mark favorites, and export them under the Discord size limit (10, 20, 25 or 50 MB).
+- **dahclip** (`dahclip.exe` or `clip_dashboard.pyw`): desktop window to view, trim, rename, copy and delete your clips, filter them by game, mark favorites, and export them under the Discord size limit (10, 20, 25 or 50 MB).
 
 ## Requirements
 
 - Windows 11 and OBS 32 with the replay buffer enabled
 - `ffmpeg` and `ffprobe` in your `PATH`
-- For the dashboard: Microsoft Edge, and Python 3.12 unless you use the `.exe`
+- For dahclip: Microsoft Edge, and Python 3.12 unless you use the `.exe`
 
 ffmpeg can be installed with `winget install Gyan.FFmpeg`.
 
@@ -25,18 +25,17 @@ By default the script sets the OBS canvas and output to 1920x1080 and stretches 
 
 ### Game detection
 
-When you press a clip hotkey, the script looks at the window in front and stores the game in the clip file. It knows games in Steam, Epic Games and Xbox library folders plus a few others such as Fortnite, Minecraft, Roblox and VALORANT. Everything else counts as "Just Chatting". You can change the category in the dashboard. Recordings saved with the normal OBS "Save Replay" hotkey are not tagged.
+When you press a clip hotkey, the script looks at the window in front and stores the game in the clip file. It knows games in Steam, Epic Games and Xbox library folders plus a few others such as Fortnite, Minecraft, Roblox and VALORANT. Everything else counts as "Just Chatting". You can change the category in dahclip. Recordings saved with the normal OBS "Save Replay" hotkey are not tagged.
 
-## Dashboard
+## dahclip, the clip dashboard
 
 Each category shows the logo of the installed game, read from your PC (Windows list of installed programs and XboxGames folders). Games that are not installed get a colored bead. Click a clip's name to rename it. The editor shows a filmstrip of the clip in the trim bar.
 
-The interface plays short sounds when you hover and click. The speaker button in the top bar turns them off. If OBS records your desktop audio, these sounds end up in recordings and clips while you use the dashboard.
+The interface plays short sounds when you hover and click. The speaker button in the top bar turns them off. If OBS records your desktop audio, these sounds end up in recordings and clips while you use dahclip.
 
 Favorites and manual categories are stored in `.clips.json` inside the clip folder.
 
-
-Download `ClipDashboard.exe` from the [latest release](https://github.com/thochdrei/obs-clip-tools/releases/latest) and start it. To use a different clip folder, drag the folder onto the `.exe`. The file is not code-signed, so Windows may show a SmartScreen warning on first start.
+Download `dahclip.exe` from the [latest release](https://github.com/thochdrei/obs-clip-tools/releases/latest) and start it. To use a different clip folder, drag the folder onto the `.exe`. The file is not code-signed, so Windows may show a SmartScreen warning on first start.
 
 Or run it with Python:
 
@@ -44,20 +43,20 @@ Or run it with Python:
 pythonw clip_dashboard.pyw "D:\My Clips"
 ```
 
-Without an argument it uses `Videos\OBS` in your user folder. The dashboard only runs locally on `127.0.0.1` and exits when you close its window.
+Without an argument it uses `Videos\OBS` in your user folder. dahclip only runs locally on `127.0.0.1` and exits when you close its window.
 
 ## Build the exe
 
 ```powershell
 pip install pyinstaller
-pyinstaller --onefile --windowed --name ClipDashboard --icon clip_dashboard.ico --add-data "clip_dashboard.html;." --add-data "clip_dashboard.css;." --add-data "clip_dashboard.ico;." clip_dashboard.pyw
+pyinstaller --onefile --windowed --name dahclip --icon clip_dashboard.ico --add-data "clip_dashboard.html;." --add-data "clip_dashboard.css;." --add-data "clip_dashboard.ico;." clip_dashboard.pyw
 ```
 
 ## Test
 
 ```powershell
 python test_clip_dashboard.py
-python test_clip_dashboard.py dist\ClipDashboard.exe
+python test_clip_dashboard.py dist\dahclip.exe
 ```
 
 Creates synthetic clips in a temp folder and never touches your real clips. One test clip ends up in the Recycle Bin.

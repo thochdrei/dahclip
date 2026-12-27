@@ -1,4 +1,4 @@
-"""Clip dashboard: view, trim, sort, copy, rename and delete clips.
+"""dahclip, the clip dashboard: view, trim, sort, copy, rename and delete clips.
 
 Start: pythonw clip_dashboard.pyw [clip folder]
 Local server (127.0.0.1 only) + Edge in an app window. Needs only Python and ffmpeg.
