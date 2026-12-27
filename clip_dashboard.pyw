@@ -3,11 +3,14 @@
 Start: pythonw clip_dashboard.pyw [clip folder]
 Local server (127.0.0.1 only) + Edge in an app window. Needs only Python and ffmpeg.
 """
+import ctypes
 import hashlib
 import json
 import os
 import re
+import secrets
 import shutil
+import struct
 import subprocess
 import sys
 import tempfile
@@ -38,7 +41,7 @@ probe_pool = ThreadPoolExecutor(3)
 meta_lock = threading.Lock()
 windows = set()  # one entry per open window, see Handler.alive
 last_seen = time.monotonic()  # last sign of life from a window or a second start
-probed = {}  # (name, mtime, size) -> (seconds, category tag), None = still being probed
+probed = {}  # (name, mtime, size) -> (seconds, category tag, audio tracks), None = still being probed
 
 
 class UserError(Exception):
@@ -68,13 +71,19 @@ def free_path(stem, ext):
 
 
 def probe(path):
-    out = run(["ffprobe", "-v", "error", "-show_entries", "format=duration:format_tags=genre", "-of", "json", str(path)]).stdout
+    """seconds, category tag, names of the audio tracks"""
+    out = run(["ffprobe", "-v", "error", "-show_entries", "format=duration:format_tags=genre:stream=codec_type:stream_tags=title,handler_name",
+               "-of", "json", str(path)]).stdout
     try:
-        info = json.loads(out)["format"]
+        data = json.loads(out)
+        info = data["format"]
         tags = {k.lower(): v for k, v in info.get("tags", {}).items()}
-        return float(info["duration"]), tags.get("genre", "")
+        audio = [s for s in data.get("streams", []) if s.get("codec_type") == "audio"]
+        names = [s.get("tags", {}) for s in audio]
+        names = [t.get("title") or t.get("handler_name", "").replace("SoundHandler", "") or f"Track {i}" for i, t in enumerate(names, 1)]
+        return float(info["duration"]), tags.get("genre", ""), names
     except (ValueError, KeyError):
-        return 0.0, ""  # not fully written yet, or broken
+        return 0.0, "", []  # not fully written yet, or broken
 
 
 # ponytail: keyed by file name, so renaming a clip in Explorer loses its favorite; use file IDs if that matters
@@ -104,10 +113,10 @@ def list_clips():
         if key not in probed:
             probed[key] = None
             probe_pool.submit(lambda k=key, p=entry.path: probed.__setitem__(k, probe(p)))
-        duration, tag = probed[key] or (None, "")
+        duration, tag, tracks = probed[key] or (None, "", [])
         own = meta.get(entry.name, {})
         clips.append({"name": entry.name, "mtime": st.st_mtime, "size": st.st_size, "duration": duration,
-                      "category": own.get("category", tag), "favorite": own.get("favorite", False)})
+                      "category": own.get("category", tag), "tracks": tracks, "favorite": own.get("favorite", False)})
     return sorted(clips, key=lambda c: -c["mtime"])
 
 
@@ -204,8 +213,8 @@ def logo(category):
     return cached_image(icon, "|logo", make), "image/png"
 
 
-def cut(name, start, end, limit=0):
-    """limit: maximum size in MB for Discord, 0 = full quality"""
+def cut(name, start, end, limit=0, tracks=(0,)):
+    """limit: maximum size in MB for Discord, 0 = full quality. tracks: audio tracks to mix into the new clip"""
     src = clip_path(name)
     if limit and limit not in DISCORD_LIMITS:
         raise UserError("Invalid size limit")
@@ -214,12 +223,18 @@ def cut(name, start, end, limit=0):
     length = end - start
     if not (start >= 0 and 0.1 <= length < 24 * 3600):
         raise UserError("Selection is too short")
+    if not all(type(t) is int and 0 <= t < 8 for t in tracks) or len(set(tracks)) != len(tracks):
+        raise UserError("Invalid audio track")
     out = free_path(f"{src.stem} ({'Discord' if limit else 'Cut'})", ".mp4")
     tmp = out.with_suffix(".tmp")
 
     def encode(rate):
         base = ["ffmpeg", "-y", "-v", "error", "-ss", f"{start:.3f}", "-i", str(src), "-t", f"{length:.3f}",
-                "-map", "0:v:0", "-map", "0:a:0?"]
+                "-map", "0:v:0"]
+        if len(tracks) == 1:
+            base += ["-map", f"0:a:{tracks[0]}?"]
+        elif tracks:
+            base += ["-filter_complex", "".join(f"[0:a:{t}]" for t in tracks) + f"amix=inputs={len(tracks)}:normalize=0[a]", "-map", "[a]"]
         if rate:
             height = 1080 if rate > 5_000_000 else 720 if rate > 1_200_000 else 480
             base += ["-vf", f"scale=-2:'min({height},ih)'"]
@@ -305,6 +320,7 @@ def powershell(script, path, **env):
                  env={**os.environ, "CLIP": str(path), **env})
     if result.returncode:
         raise UserError((result.stderr.strip().splitlines() or ["PowerShell error"])[0])
+    return result.stdout.strip()
 
 
 def copy(name):
@@ -327,7 +343,150 @@ def show(name):
     return {}
 
 
-ACTIONS = {"cut": cut, "mark": mark, "rename": rename, "copy": copy, "trash": trash, "show": show}
+# ---------- OBS: only starting it and what its WebSocket server cannot do, everything else is in clip_record.js ----------
+
+OBS_COPY = os.environ.get("CLIP_OBS")  # folder of a portable OBS, for tests
+ENCODER_KEYS = {"rate_control": str, "bitrate": int, "max_bitrate": int, "cqp": int, "crf": int, "target_quality": int, "keyint_sec": int,
+                "preset": str, "tune": str, "multipass": str, "profile": str, "bf": int, "lookahead": bool, "adaptive_quantization": bool}
+
+
+def obs_paths():
+    """obs64.exe and its config folder"""
+    if OBS_COPY:
+        return Path(OBS_COPY, "bin/64bit/obs64.exe"), Path(OBS_COPY, "config/obs-studio")
+    try:
+        root = winreg.QueryValue(winreg.HKEY_LOCAL_MACHINE, r"SOFTWARE\OBS Studio")
+    except OSError:
+        root = Path(os.environ["ProgramFiles"], "obs-studio")
+    return Path(root, "bin/64bit/obs64.exe"), Path(os.environ["APPDATA"], "obs-studio")
+
+
+@cache
+def obs_fonts():
+    """Open Sans as OBS carries it: uncompressed inside obs64.exe"""
+    data, fonts = obs_paths()[0].read_bytes(), {}
+    for found in re.finditer(rb"\x00\x01\x00\x00\x00[\x08-\x20]", data):
+        start, tables = found.start(), {}
+        for i in range(start + 12, start + 12 + 16 * data[start + 5], 16):
+            tables[data[i:i + 4]] = struct.unpack(">II", data[i + 8:i + 16])
+        if {b"OS/2", b"glyf", b"cmap"} <= tables.keys():
+            style = start + tables[b"OS/2"][0]
+            weight, flags = struct.unpack(">H", data[style + 4:style + 6])[0], struct.unpack(">H", data[style + 62:style + 64])[0]
+            if not flags & 1:  # not italic
+                fonts["bold.ttf" if weight >= 600 else "regular.ttf"] = data[start:start + max(map(sum, tables.values())) + 3 & ~3]
+    return fonts
+
+
+def obs_look(name):
+    """Icons and font of the installed OBS, so that the Record page looks the same"""
+    if name in ("regular.ttf", "bold.ttf"):
+        try:
+            return obs_fonts()[name], "font/ttf"
+        except (OSError, KeyError, struct.error):
+            raise UserError("Font not found")
+    path = obs_paths()[0].parents[2] / "data/obs-studio/themes" / name
+    if not re.fullmatch(r"(Dark|Yami)(/[\w-]+)+\.svg", name) or not path.is_file():
+        raise UserError("Icon not found")
+    svg = path.read_bytes()
+    if b"xmlns=" not in svg:  # browsers insist on it, Qt does not
+        svg = svg.replace(b"<svg", b'<svg xmlns="http://www.w3.org/2000/svg"', 1)
+    return svg, "image/svg+xml"
+
+
+def is_running(exe):
+    kernel, pids, size = ctypes.windll.kernel32, (ctypes.c_uint32 * 8192)(), ctypes.c_uint32()
+    kernel.OpenProcess.restype = ctypes.c_void_p
+    ctypes.windll.psapi.EnumProcesses(pids, ctypes.sizeof(pids), ctypes.byref(size))
+    for pid in pids[:size.value // 4]:
+        process = ctypes.c_void_p(kernel.OpenProcess(0x1000, 0, pid))  # PROCESS_QUERY_LIMITED_INFORMATION
+        if process:
+            name, length = ctypes.create_unicode_buffer(1024), ctypes.c_uint32(1024)
+            found = kernel.QueryFullProcessImageNameW(process, 0, name, ctypes.byref(length))
+            kernel.CloseHandle(process)
+            if found and os.path.normcase(name.value) == os.path.normcase(exe):
+                return True
+    return False
+
+
+def write_json(path, data):
+    tmp = path.with_suffix(".dahclip-tmp")
+    tmp.write_text(json.dumps(data), "utf-8")
+    os.replace(tmp, path)
+
+
+def websocket_config():
+    path = obs_paths()[1] / "plugin_config/obs-websocket/config.json"
+    try:
+        return path, json.loads(path.read_text("utf-8-sig"))
+    except (OSError, ValueError):
+        return path, {}
+
+
+def obs_status():
+    exe, _ = obs_paths()
+    _, config = websocket_config()
+    luts = exe.parents[2] / "data/obs-plugins/obs-filters/LUTs"
+    return {"installed": exe.is_file(), "running": is_running(exe), "enabled": config.get("server_enabled", False),
+            "port": config.get("server_port", 4455), "password": config.get("server_password", "") if config.get("auth_required", True) else "",
+            "luts": [p.as_posix() for p in sorted(luts.glob("*.*"))]}
+
+
+def obs_start():
+    exe, folder = obs_paths()
+    if not exe.is_file():
+        raise UserError("OBS is not installed")
+    if is_running(exe):
+        return {}
+    for scenes in (folder / "basic/scenes").glob("*.json"):  # one copy from before dahclip changed anything
+        backup = scenes.with_suffix(".before-dahclip")
+        if not backup.exists():
+            shutil.copy2(scenes, backup)
+    path, config = websocket_config()
+    if not (config.get("server_enabled") and config.get("server_password")):
+        config = {"server_port": 4455, "alerts_enabled": False, **config, "server_enabled": True, "auth_required": True, "first_load": False}
+        config["server_password"] = config.get("server_password") or secrets.token_urlsafe(16)
+        path.parent.mkdir(parents=True, exist_ok=True)
+        write_json(path, config)
+    ctypes.windll.kernel32.SetDllDirectoryW(None)  # the packed exe passes its own DLL folder on to child processes
+    subprocess.Popen([str(exe), "--minimize-to-tray", "--startreplaybuffer", *(["--portable", "--multi"] if OBS_COPY else [])], cwd=exe.parent)
+    return {}
+
+
+def obs_encoder(profile, change=None):
+    """Recording encoder settings of a profile; OBS reads the file whenever an output starts"""
+    for ini in (obs_paths()[1] / "basic/profiles").glob("*/basic.ini"):
+        if re.search(rf"(?m)^Name={re.escape(str(profile))}\s*$", ini.read_text("utf-8-sig")):
+            break
+    else:
+        raise UserError("Profile not found")
+    path = ini.with_name("recordEncoder.json")
+    try:
+        settings = json.loads(path.read_text("utf-8-sig"))
+    except (OSError, ValueError):
+        settings = {}
+    if change:
+        if any(type(value) is not ENCODER_KEYS.get(key) for key, value in change.items()):
+            raise UserError("Invalid encoder setting")
+        settings.update(change)
+        write_json(path, settings)
+    return settings
+
+
+def pick(filter=""):
+    """Windows dialog for a file, or for a folder without a filter"""
+    dialog = "OpenFileDialog -Property @{Filter=$env:FILTER}" if filter else "FolderBrowserDialog"
+    path = powershell("[Console]::OutputEncoding=[Text.Encoding]::UTF8; Add-Type -AssemblyName System.Windows.Forms;"
+                      f"$d=New-Object System.Windows.Forms.{dialog}; $top=New-Object System.Windows.Forms.Form -Property @{{TopMost=$true}};"
+                      "if($d.ShowDialog($top) -eq 'OK'){ if($env:FILTER){$d.FileName}else{$d.SelectedPath} }", "", FILTER=str(filter))
+    return {"path": path.replace("\\", "/")}
+
+
+def open_folder():
+    os.startfile(CLIPS)
+    return {}
+
+
+ACTIONS = {"open_folder": open_folder, "obs_status": obs_status, "obs_start": obs_start, "obs_encoder": obs_encoder, "pick": pick, "cut": cut, "mark": mark, "rename": rename, "copy": copy, "trash": trash, "show": show}
 
 
 class Handler(BaseHTTPRequestHandler):
@@ -375,6 +534,10 @@ class Handler(BaseHTTPRequestHandler):
             self.reply((HERE / "clip_dashboard.html").read_bytes(), "text/html; charset=utf-8")
         elif url.path == "/style.css":
             self.reply((HERE / "clip_dashboard.css").read_bytes(), "text/css; charset=utf-8")
+        elif url.path == "/record.js":
+            self.reply((HERE / "clip_record.js").read_bytes(), "text/javascript; charset=utf-8")
+        elif url.path.startswith("/obs/"):
+            self.reply(*obs_look(url.path[5:]), headers=[("Cache-Control", "max-age=86400")])
         elif url.path == "/icon":
             self.reply((HERE / "clip_dashboard.ico").read_bytes(), "image/x-icon")
         elif url.path == "/alive":

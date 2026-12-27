@@ -5,7 +5,7 @@
 Two small tools for OBS on Windows:
 
 - **`clip_lengths.lua`**: OBS script with up to 5 clip hotkeys of different lengths (e.g. 30 s, 1 min, 5 min), a clip sound, automatic game detection, and a fixed recording resolution with a stretched display capture (e.g. 1440x1080 stretched to 1920x1080).
-- **dahclip** (`dahclip.exe` or `clip_dashboard.pyw`): desktop window to view, trim, rename, copy and delete your clips, filter them by game, mark favorites, and export them under the Discord size limit (10, 20, 25 or 50 MB).
+- **dahclip** (`dahclip.exe` or `clip_dashboard.pyw`): desktop window to view, trim, rename, copy and delete your clips, filter them by game, mark favorites, and export them under the Discord size limit (10, 20, 25 or 50 MB). Its Record view controls OBS.
 
 ## Requirements
 
@@ -35,6 +35,26 @@ Each category shows the logo of the installed game, read from your PC (Windows l
 
 Favorites and manual categories are stored in `.clips.json` inside the clip folder.
 
+### Record view
+
+The switch at the top changes between your clips and OBS. OBS still does the recording, dahclip is a second window for it. It looks and works like OBS Studio with its default theme, and reads the icons and the font from your installed OBS:
+
+- preview, scenes, sources, audio mixer, scene transitions, controls and studio mode
+- filters, properties, transform and advanced audio properties in their own windows
+- settings for output, audio, video, hotkeys and advanced
+- **Tools > Save Clip** and **Tools > Scripts** for the clip lengths of `clip_lengths.lua`
+- "One Track per Audio Source" in the advanced audio properties
+
+What dahclip cannot do stays in OBS: stream setup, new profiles and scene collections, the order of the scenes, and a few source types and settings ("Open in OBS").
+
+Press **Start OBS** once. dahclip then starts OBS in the tray and turns on its built-in WebSocket server with a random password. That server is reachable from your network, but only with the password; Windows may ask about the firewall, and you can decline. Your scene collections are copied once to `*.before-dahclip` next to the originals. OBS keeps running when you close dahclip, so the hotkeys still work.
+
+Changing quality or audio tracks restarts the replay buffer. Whatever was not saved as a clip is lost.
+
+Clips with several audio tracks show the tracks in the editor. Choose which ones are mixed into the new clip.
+
+### Install
+
 Download `dahclip.exe` from the [latest release](https://github.com/thochdrei/obs-clip-tools/releases/latest) and start it. To use a different clip folder, drag the folder onto the `.exe`. The file is not code-signed, so Windows may show a SmartScreen warning on first start.
 
 Or run it with Python:
@@ -49,7 +69,7 @@ Without an argument it uses `Videos\OBS` in your user folder. dahclip only runs 
 
 ```powershell
 pip install pyinstaller
-pyinstaller --onefile --windowed --name dahclip --icon clip_dashboard.ico --add-data "clip_dashboard.html;." --add-data "clip_dashboard.css;." --add-data "clip_dashboard.ico;." clip_dashboard.pyw
+pyinstaller --onefile --windowed --name dahclip --icon clip_dashboard.ico --add-data "clip_dashboard.html;." --add-data "clip_dashboard.css;." --add-data "clip_record.js;." --add-data "clip_dashboard.ico;." clip_dashboard.pyw
 ```
 
 ## Test

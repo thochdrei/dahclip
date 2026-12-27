@@ -44,10 +44,12 @@ with tempfile.TemporaryDirectory() as d:
         assert req("/video?name=" + quote(name), Range=f"bytes={len(raw)}-")[0] == 416
         assert req("/logo?name=" + quote("..\\No such game"))[0] == 400
         # Design system: every class used in the HTML exists, colors only in the token block
-        css, html = req("/style.css")[1].decode(), req("/")[1].decode()
+        css, html, record = (req(p)[1].decode() for p in ("/style.css", "/", "/record.js"))
         used = {c for v in re.findall(r'class(?:Name = bad \? |=)"([^"]+)"', html) for c in v.split()}
+        used |= {c for v in re.findall(r'className: "([^"]+)"', record) for c in v.split()}
         assert used and not [c for c in used if not re.search(rf"\.{c}(?![\w-])", css)], used
         assert " style=" not in html and not re.search(r"#[0-9a-f]{3,8}\b|hsl\(\d", css + html.split("<script>")[0])
+        assert " style=" not in record and not set(re.findall(r'\$\("(\w+)"\)', record)) - set(re.findall(r'\bid="(\w+)"', html))
         assert not set(re.findall(r"var\((--[\w-]+)", css)) - set(re.findall(r"(--[\w-]+):", css))
         # Protection
         assert req("/api/clips", Host="evil.example")[0] == 403
@@ -66,6 +68,21 @@ with tempfile.TemporaryDirectory() as d:
         assert req("/api/cut", {"name": name, "start": 5, "end": 5})[0] == 400
         assert req("/api/cut", {"name": name, "start": 0, "end": 5, "limit": 7})[0] == 400
         assert (d / name).read_bytes() == raw, "original was modified"
+        # Several audio tracks: names, one track, a mix, none
+        subprocess.run(["ffmpeg", "-v", "error", "-i", str(d / "short.mp4"), "-f", "lavfi", "-i", "sine=300:d=0.6", "-f", "lavfi", "-i", "sine=900:d=0.6", "-map", "0:v", "-map", "1", "-map", "2",
+                        "-metadata:s:a:1", "handler_name=Discord", str(d / "tracks.mp4")], check=True)
+        req("/api/clips"); time.sleep(0.8)
+        assert next(c for c in json.loads(req("/api/clips")[1])["clips"] if c["name"] == "tracks.mp4")["tracks"] == ["Track 1", "Discord"]
+        for tracks, count in (([1], 1), ([0, 1], 1), ([], 0)):
+            s, body, _ = req("/api/cut", {"name": "tracks.mp4", "start": 0, "end": 0.5, "tracks": tracks}); assert s == 200, body
+            streams = subprocess.check_output(["ffprobe", "-v", "error", "-select_streams", "a", "-show_entries", "stream=index", "-of", "csv=p=0", str(d / json.loads(body)["name"])], text=True).split()
+            assert len(streams) == count, (tracks, streams)
+        assert req("/api/cut", {"name": "tracks.mp4", "start": 0, "end": 0.5, "tracks": ["0:v"]})[0] == 400
+        # OBS: settings are checked before anything is written
+        assert "running" in json.loads(req("/api/obs_status", {})[1]) and req("/api/obs_status", {}, **{"X-Clips": "0"})[0] == 403
+        assert req("/api/obs_encoder", {"profile": "../x"})[0] == 400
+        for bad in ("Dark/../../../../bin/64bit/obs64.exe", "Dark/x.svg", "../x.svg", "obs.ttf"):
+            assert req("/obs/" + bad)[0] == 400, bad
         # Categories and favorites: tag from the file, manual override, kept on cut and rename, gone after delete
         def info(n):
             time.sleep(0.8 if req("/api/clips") else 0)

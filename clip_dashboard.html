@@ -18,10 +18,18 @@
   <symbol id="i-folder" viewBox="0 0 24 24"><path d="M3 6h6l2 2h10v11H3z"/></symbol>
   <symbol id="i-back" viewBox="0 0 24 24"><path d="m15 5-7 7 7 7"/></symbol>
   <symbol id="i-next" viewBox="0 0 24 24"><path d="m9 5 7 7-7 7"/></symbol>
+  <symbol id="i-unlocked" viewBox="0 0 16 16"><path d="M8 1a4 4 0 0 0-4 4h2a2 2 0 1 1 4 0v2H4a2 2 0 0 0-2 2v5a1 1 0 0 0 1 1h10a1 1 0 0 0 1-1V9a2 2 0 0 0-2-2V5a4 4 0 0 0-4-4z" transform="translate(0 -1)"/></symbol>
+  <symbol id="i-invisible" viewBox="0 0 16 16"><path d="M8 3C4 3 1 6 .3 8c.4 1 1.200 2.200 2.500 3.200L1.300 12.700l1.400 1.400L14.700 2.100 13.300.7l-2.700 2.700A8.500 8.500 0 0 0 8 3zm5.300 2.500L11.900 6.900A4 4 0 0 1 7 11.800l-1 1c.6.1 1.300.2 2 .2 4 0 7-3 7.700-5-.4-.8-1.200-1.700-2.400-2.500z"/></symbol>
 </svg>
 <header class="topbar">
   <img class="topbar__logo" src="/icon?v=2" alt="">
-  <h1 class="topbar__title">dahclip</h1><span id="count" class="topbar__count"></span>
+  <h1 class="topbar__title">dahclip</h1>
+  <nav class="switch" aria-label="View">
+    <button id="viewClips" class="switch__tab" aria-pressed="true">Clips</button>
+    <button id="viewRecord" class="switch__tab" aria-pressed="false">Record</button>
+  </nav>
+  <nav id="menubar" class="menubar" aria-label="OBS menu" hidden></nav>
+  <span id="count" class="topbar__count"></span>
   <input id="search" class="field field--search" type="search" placeholder="Search" aria-label="Search clips">
   <select id="sort" class="field" aria-label="Sort order">
     <option value="new">Newest first</option><option value="old">Oldest first</option><option value="big">Largest first</option><option value="category">By category</option>
@@ -30,6 +38,30 @@
 </header>
 <main id="grid" class="grid"></main>
 <p id="empty" class="empty" hidden></p>
+
+<section id="record" class="record" aria-label="Record with OBS" hidden>
+  <div id="offline" class="offline"><p id="offlineText"></p><button id="obsStart" class="push" hidden>Start OBS</button></div>
+  <div id="studio" class="studio" hidden>
+    <div class="studio__top">
+      <div id="screen" class="screen">
+        <div class="screen__side"><div id="view" class="preview" tabindex="0"><img id="live" class="preview__image" alt="Live preview" draggable="false"><div id="box" class="preview__box" hidden></div></div></div>
+        <button id="cut" class="push" hidden>Transition</button>
+        <div id="programSide" class="screen__side" hidden><img id="liveProgram" class="preview__image" alt="Program" draggable="false"></div>
+      </div>
+      <div id="noPreview" class="offline" hidden><p>Preview is currently disabled</p><button id="enablePreview" class="push">Enable Preview</button></div>
+      <div class="zoom"><span id="zoom"></span><span>Scale to Window</span></div>
+    </div>
+    <div class="context"><span id="contextName" class="context__name"></span><button id="contextProperties" class="push push--line">Properties</button><button id="contextFilters" class="push push--line">Filters</button></div>
+    <div class="docks">
+      <section id="dockScenes" class="dock"><h2 class="dock__title">Scenes</h2><div id="scenes" class="list"></div><div id="scenesFoot" class="dock__foot"></div></section>
+      <section id="dockSources" class="dock"><h2 class="dock__title">Sources</h2><div id="sources" class="list"></div><div id="sourcesFoot" class="dock__foot"></div></section>
+      <section id="dockMixer" class="dock dock--mixer"><h2 class="dock__title">Audio Mixer</h2><div id="mixer" class="mixer"></div><div id="mixerFoot" class="dock__foot"></div></section>
+      <section id="dockTransitions" class="dock dock--transitions"><h2 class="dock__title">Scene Transitions</h2><div id="transitions" class="controls"></div></section>
+      <section id="dockControls" class="dock dock--controls"><h2 class="dock__title">Controls</h2><div id="controls" class="controls"></div></section>
+    </div>
+    <footer class="status"><span class="status__item"><i class="status__dot"></i><span id="streamTime"></span></span><span class="status__item"><i class="status__dot"></i><span id="recordTime"></span></span><span id="cpu" class="status__item"></span><span id="fps" class="status__item"></span></footer>
+  </div>
+</section>
 
 <dialog id="editor" class="editor" aria-label="View and trim clip">
   <img id="ambient" class="editor__ambient" alt="">
@@ -59,6 +91,7 @@
     <button id="setStart" class="btn btn--secondary">Set start</button>
     <button id="setEnd" class="btn btn--secondary">Set end</button>
     <span class="times"><b id="now"></b> &nbsp; Selection <b id="range"></b></span>
+    <span id="tracks" class="row" role="group" aria-label="Audio tracks in the new clip"></span>
     <label class="row">Volume <input id="vol" type="range" min="0" max="1" step="0.02" class="slider"></label>
     <button id="discord" class="btn btn--secondary" title="Shrinks the selection to this size and copies it to the clipboard">For Discord</button>
     <select id="limit" class="field" aria-label="Discord size limit" title="Free accounts: usually 20 MB, for some 25 MB">
@@ -131,7 +164,7 @@ function tilt() {
 $("grid").addEventListener("pointermove", e => { pointer = e; tiltFrame ||= requestAnimationFrame(tilt); }, { passive: true });
 $("grid").addEventListener("pointerleave", e => { pointer = e; tiltFrame ||= requestAnimationFrame(tilt); });
 
-const fill = el => el.style.setProperty("--fill", el.value * 100 + "%");
+const fill = el => el.style.setProperty("--fill", (el.value - el.min) / (el.max - el.min) * 100 + "%");
 let toastTimer;
 function toast(text, bad, sticky) {
   const t = $("toast");
@@ -321,6 +354,13 @@ function openClip(c, from) {
     const i = shown.findIndex(x => x.name === c.name);
     $("prev").disabled = i <= 0; $("next").disabled = i < 0 || i >= shown.length - 1;
     $("ambient").src = video.poster = url("thumb", c);
+    $("tracks").replaceChildren(...(c.tracks?.length > 1 ? c.tracks : []).map((name, i) => {
+      const b = document.createElement("button");
+      b.className = "chip"; b.textContent = name; b.title = "Audio track in the new clip. The player always plays the first track.";
+      b.setAttribute("aria-pressed", i === 0);
+      b.onclick = () => b.setAttribute("aria-pressed", b.getAttribute("aria-pressed") !== "true");
+      return b;
+    }));
     $("strip").hidden = true; $("strip").src = url("strip", c);
     video.src = url("video", c);
     if (!editor.open) { editor.showModal(); requestAnimationFrame(loop); }
@@ -445,9 +485,11 @@ for (const b of document.querySelectorAll("[data-act]")) b.onclick = settled(() 
 async function cut(discord) {
   if (busy) return;
   busy = true; $("save").disabled = $("discord").disabled = true;
+  const chosen = [...$("tracks").children];
+  const tracks = chosen.length ? chosen.flatMap((b, i) => b.getAttribute("aria-pressed") === "true" ? [i] : []) : [0];
   video.pause(); toast("Creating clip …", false, true);
   try {
-    const { name } = await api("cut", { name: current.name, start, end, limit: discord ? +$("limit").value : 0 });
+    const { name } = await api("cut", { name: current.name, start, end, limit: discord ? +$("limit").value : 0, tracks });
     if (discord) await api("copy", { name });
     await load();
     toast(discord ? "Done and copied. Press Ctrl + V in Discord." : "Saved: " + stem(name));
@@ -496,5 +538,6 @@ load();
 setInterval(() => { if (!document.hidden) load(); }, 3000);   // nothing to do while minimized
 document.addEventListener("visibilitychange", () => { if (!document.hidden) load(); });
 </script>
+<script type="module" src="/record.js"></script>
 </body>
 </html>
