@@ -34,3 +34,7 @@ python test_clip_dashboard.py
 ```
 
 Erzeugt künstliche Clips in einem Temp-Ordner, echte Clips bleiben unberührt. Ein Testclip landet im Papierkorb.
+
+## Lizenz
+
+[MIT](LICENSE)
