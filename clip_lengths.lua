@@ -180,7 +180,36 @@ local function clip(slot)
   obs.obs_frontend_replay_buffer_save()
 end
 
+local on_press = {}
+for i = 1, SLOTS do
+  on_press[i] = function(pressed)
+    if not pressed then return end
+    obs.script_log(obs.LOG_INFO, "Clip " .. i .. " pressed") -- tells a dead hotkey from a failed clip
+    clip(i)
+  end
+end
+
+local function register_hotkey(i, bindings)
+  hotkeys[i] = obs.obs_hotkey_register_frontend("clip_lengths_" .. i,
+    "Clip " .. i .. (lengths[i] > 0 and " (" .. label(lengths[i]) .. ")" or " (off)"), on_press[i])
+  obs.obs_hotkey_load(hotkeys[i], bindings)
+end
+
+-- The hotkeys were sometimes dead after OBS started, until the script was reloaded.
+-- So do what a reload does: register them again, with the same keys.
+local function register_again()
+  obs.remove_current_callback()
+  for i = 1, SLOTS do
+    local bindings = obs.obs_hotkey_save(hotkeys[i])
+    obs.obs_hotkey_unregister(on_press[i])
+    register_hotkey(i, bindings)
+    obs.obs_data_array_release(bindings)
+  end
+  obs.script_log(obs.LOG_INFO, "Hotkeys registered again after the start of OBS")
+end
+
 local function on_event(event)
+  if event == obs.OBS_FRONTEND_EVENT_FINISHED_LOADING then obs.timer_add(register_again, 5000) end
   if event == obs.OBS_FRONTEND_EVENT_REPLAY_BUFFER_SAVED and #pending > 0 then
     local clips = pending
     pending = {}
@@ -338,15 +367,12 @@ function script_update(settings)
 end
 
 function script_load(settings)
+  script_update(settings)
   for i = 1, SLOTS do
-    hotkeys[i] = obs.obs_hotkey_register_frontend("clip_lengths_" .. i, "Clip " .. i, function(pressed)
-      if pressed then clip(i) end
-    end)
     local saved = obs.obs_data_get_array(settings, "hotkey" .. i)
-    obs.obs_hotkey_load(hotkeys[i], saved)
+    register_hotkey(i, saved)
     obs.obs_data_array_release(saved)
   end
-  script_update(settings)
   obs.obs_frontend_add_event_callback(on_event)
   obs.timer_add(tick, 1000)
 end
