@@ -211,7 +211,7 @@ def logo(category):
 
 
 def cut(name, start, end, limit=0, tracks=(0,)):
-    """limit: maximum size in MB for Discord, 0 = full quality. tracks: audio tracks to mix into the new clip"""
+    """limit: maximum size in MB for an extra copy for Discord, 0 = full quality, replaces the clip. tracks: audio tracks to mix into the result"""
     src = clip_path(name)
     if limit and limit not in DISCORD_LIMITS:
         raise UserError("Invalid size limit")
@@ -222,7 +222,9 @@ def cut(name, start, end, limit=0, tracks=(0,)):
         raise UserError("Selection is too short")
     if not all(type(t) is int and 0 <= t < 8 for t in tracks) or len(set(tracks)) != len(tracks):
         raise UserError("Invalid audio track")
-    out = free_path(f"{src.stem} ({'Discord' if limit else 'Cut'})", ".mp4")
+    out = free_path(f"{src.stem} (Discord)", ".mp4") if limit else src.with_suffix(".mp4")
+    if out.exists() and not out.samefile(src):
+        raise UserError(f"{out.name} already exists")
     tmp = out.with_suffix(".tmp")
 
     def encode(rate):
@@ -264,12 +266,19 @@ def cut(name, start, end, limit=0, tracks=(0,)):
                 raise UserError(f"Clip does not fit into {limit} MB")
         else:
             encode(None)
+        own, st = read_meta().get(name, {}), src.stat()
+        if limit:
+            own = {k: v for k, v in own.items() if k == "category"}
+        else:
+            os.utime(tmp, ns=(st.st_atime_ns, st.st_mtime_ns))  # keeps its date and place in the list
+            trash(name)  # only now, the new clip is complete
         os.replace(tmp, out)
     finally:
         tmp.unlink(missing_ok=True)
-    category = read_meta().get(name, {}).get("category")
-    if category is not None:  # a tag inside the file is copied by ffmpeg
-        change_meta(lambda m: m.__setitem__(out.name, {"category": category}))
+    if own:  # a tag inside the file is copied by ffmpeg
+        change_meta(lambda m: m.__setitem__(out.name, own))
+    st = out.stat()
+    probed[out.name, st.st_mtime_ns, st.st_size] = probe(out)  # the editor shows it right away
     return {"name": out.name}
 
 

@@ -54,11 +54,23 @@ with tempfile.TemporaryDirectory() as d:
         assert req("/api/trash", {"name": "short.mp4"}, **{"X-Clips": "0"})[0] == 403
         for bad in ("../x.mp4", "secret.txt", "C:\\x.mp4", "a.mp4:b.mp4", None):
             assert req("/api/trash", {"name": bad})[0] == 400, bad
-        # Trimming: exact, not just on keyframes
-        t = time.time(); s, body, _ = req("/api/cut", {"name": name, "start": 3.3, "end": 10.8})
-        assert s == 200, body
-        out = d / json.loads(body)["name"]; print("Cut", out.name, duration(out), f"{time.time()-t:.1f}s")
-        assert abs(duration(out) - 7.5) < 0.05
+        # Trimming: exact, not just on keyframes. Replaces the clip, keeps its date, favorite and category
+        out = d / "copy.mp4"; out.write_bytes(raw); os.utime(out, (1_700_000_000,) * 2)
+        assert req("/api/mark", {"name": out.name, "favorite": True, "category": "Kept"})[0] == 200
+        t = time.time(); s, body, _ = req("/api/cut", {"name": out.name, "start": 3.3, "end": 10.8})
+        assert s == 200 and json.loads(body)["name"] == out.name, body
+        print("Cut", out.name, duration(out), f"{time.time()-t:.1f}s")
+        assert abs(duration(out) - 7.5) < 0.05 and out.stat().st_mtime == 1_700_000_000
+        c = next(c for c in json.loads(req("/api/clips")[1])["clips"] if c["name"] == out.name)   # at once, without probing
+        assert (c["category"], c["favorite"], round(c["duration"], 1)) == ("Kept", True, 7.5), c
+        # A failed cut leaves the clip alone, and an .mkv never overwrites another .mp4
+        before = out.read_bytes(); (d / "broken.mp4").write_bytes(b"x" * 999); (d / "copy.mkv").write_bytes(before)
+        assert req("/api/cut", {"name": "broken.mp4", "start": 0, "end": 1})[0] == 400 and (d / "broken.mp4").stat().st_size == 999
+        assert req("/api/cut", {"name": "copy.mkv", "start": 0, "end": 1})[0] == 400 and out.read_bytes() == before
+        (d / "copy.mkv").rename(d / "only.mkv")
+        assert json.loads(req("/api/cut", {"name": "only.mkv", "start": 0, "end": 1})[1])["name"] == "only.mp4" and not (d / "only.mkv").exists()
+        for extra in ("broken.mp4", "only.mp4"): (d / extra).unlink()
+        req("/api/mark", {"name": out.name, "favorite": False, "category": "Rust"})
         t = time.time(); s, body, _ = req("/api/cut", {"name": name, "start": 0, "end": 30, "limit": 25})
         assert s == 200, body
         dc = d / json.loads(body)["name"]; print("Discord", dc.stat().st_size, duration(dc), f"{time.time()-t:.1f}s")
@@ -71,7 +83,9 @@ with tempfile.TemporaryDirectory() as d:
                         "-metadata:s:a:1", "handler_name=Discord", str(d / "tracks.mp4")], check=True)
         req("/api/clips"); time.sleep(0.8)
         assert next(c for c in json.loads(req("/api/clips")[1])["clips"] if c["name"] == "tracks.mp4")["tracks"] == ["Track 1", "Discord"]
+        both = (d / "tracks.mp4").read_bytes()
         for tracks, count in (([1], 1), ([0, 1], 1), ([], 0)):
+            (d / "tracks.mp4").write_bytes(both)
             s, body, _ = req("/api/cut", {"name": "tracks.mp4", "start": 0, "end": 0.5, "tracks": tracks}); assert s == 200, body
             streams = subprocess.check_output(["ffprobe", "-v", "error", "-select_streams", "a", "-show_entries", "stream=index", "-of", "csv=p=0", str(d / json.loads(body)["name"])], text=True).split()
             assert len(streams) == count, (tracks, streams)
@@ -86,7 +100,7 @@ with tempfile.TemporaryDirectory() as d:
         assert req("/api/mark", {"name": out.name, "category": "  Just   Chatting "})[0] == 200
         assert req("/api/mark", {"name": out.name, "favorite": "yes"})[0] == 400
         assert (info(out.name)["category"], info(out.name)["favorite"]) == ("Just Chatting", True)
-        again = json.loads(req("/api/cut", {"name": out.name, "start": 0, "end": 1})[1])["name"]
+        again = json.loads(req("/api/cut", {"name": out.name, "start": 0, "end": 1, "limit": 10})[1])["name"]
         assert (info(again)["category"], info(again)["favorite"]) == ("Just Chatting", False)
         # Rename, delete
         assert json.loads(req("/api/rename", {"name": out.name, "new": 'Ace: "wow"?'})[1])["name"] == "Ace wow.mp4"

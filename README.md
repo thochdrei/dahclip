@@ -33,9 +33,11 @@ When you press a clip hotkey, the script looks at the window in front and stores
 
 Each category shows the logo of the installed game, read from your PC (Windows list of installed programs and XboxGames folders). Games that are not installed get a colored bead. Click a clip's name to rename it. The editor shows a filmstrip of the clip in the trim bar.
 
+**Save selection** replaces the clip with the trimmed version, the old version goes to the Recycle Bin. **For Discord** leaves the clip alone and creates a smaller copy.
+
 Favorites and manual categories are stored in `.clips.json` inside the clip folder.
 
-Clips with several audio tracks show the tracks in the editor. Choose which ones are mixed into the new clip.
+Clips with several audio tracks show the tracks in the editor. Choose which ones are mixed into the saved clip.
 
 Download `dahclip.exe` from the [latest release](https://github.com/thochdrei/dahclip/releases/latest) and start it. To use a different clip folder, drag the folder onto the `.exe`. The file is not code-signed, so Windows may show a SmartScreen warning on first start.
 

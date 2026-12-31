@@ -65,9 +65,9 @@
     <select id="limit" class="field" aria-label="Discord size limit" title="Free accounts: usually 20 MB, for some 25 MB">
       <option value="10">10 MB</option><option value="20">20 MB</option><option value="25" selected>25 MB</option><option value="50">50 MB</option>
     </select>
-    <button id="save" class="btn btn--primary">Save selection</button>
+    <button id="save" class="btn btn--primary" title="Replaces this clip with the selection. The old version goes to the Recycle Bin.">Save selection</button>
   </div>
-  <div class="hint">Space: play &nbsp; I / O: set start / end &nbsp; Arrow keys: 1 s, with Shift 0.1 s &nbsp; F: favorite &nbsp; Page Up / Down: other clips &nbsp; Esc: back. Trimming never changes the original.</div>
+  <div class="hint">Space: play &nbsp; I / O: set start / end &nbsp; Arrow keys: 1 s, with Shift 0.1 s &nbsp; F: favorite &nbsp; Page Up / Down: other clips &nbsp; Esc: back. Saving replaces the clip, the old version goes to the Recycle Bin.</div>
 </dialog>
 <p id="toast" class="toast" role="status" popover="manual"></p>
 
@@ -76,7 +76,7 @@ const $ = id => document.getElementById(id);
 const video = $("player"), editor = $("editor");
 let clips = [], shown = [], current = null, start = 0, end = 0, busy = false, lastKey = "", filter = "all";
 
-const url = (kind, c) => `/${kind}?name=${encodeURIComponent(c.name)}&v=${c.mtime}`;
+const url = (kind, c) => `/${kind}?name=${encodeURIComponent(c.name)}&v=${c.mtime}-${c.size}`;
 const stem = n => n.replace(/\.[^.]+$/, "");
 const clock = (s, tenths) => {
   const t = tenths ? Math.round(s * 10) / 10 : Math.round(s);
@@ -460,7 +460,9 @@ async function cut(discord) {
     const { name } = await api("cut", { name: current.name, start, end, limit: discord ? +$("limit").value : 0, tracks });
     if (discord) await api("copy", { name });
     await load();
-    toast(discord ? "Done and copied. Press Ctrl + V in Discord." : "Saved: " + stem(name));
+    const saved = clips.find(c => c.name === name);
+    if (!discord && saved) openClip(saved);   // the old file is gone
+    toast(discord ? "Done and copied. Press Ctrl + V in Discord." : "Saved. The old version is in the Recycle Bin.");
   } catch (e) { toast(e.message, true); }
   busy = false; $("save").disabled = $("discord").disabled = false;
 }
